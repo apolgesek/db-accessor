@@ -1,6 +1,6 @@
 import { DynamoDBClient, GetItemCommand, PutItemCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
 import { marshall, unmarshall } from '@aws-sdk/util-dynamodb';
-import { SessionClaims, SessionRecord } from './session-policy';
+import { RevokedSessionRecord, SessionClaims, SessionRecord } from './session-policy';
 
 // Thrown when the sessions table cannot be read or written; callers map it to 503 SESSION_UNAVAILABLE.
 export class SessionUnavailableError extends Error {
@@ -19,6 +19,9 @@ export interface SessionStore {
   // claims, not invalidated, active at `now`, and its deadline is earlier. Returns the updated row, or undefined
   // when the condition fails.
   extend(claims: SessionClaims, now: number, idleExpiresAt: number): Promise<SessionRecord | undefined>;
+  // Marks the row as invalidated and increments its revision, keeping everything it already holds, including an
+  // earlier invalidation. Writes the given record when there is no row; leaves a row of another owner alone.
+  invalidate(revoked: RevokedSessionRecord): Promise<void>;
 }
 
 // The client must use `maxAttempts: 1`: an SDK retry would replay a write computed with an old `now`.
@@ -82,6 +85,41 @@ export class DynamoDbSessionStore implements SessionStore {
       return Attributes ? (unmarshall(Attributes) as SessionRecord) : undefined;
     } catch (err) {
       if ((err as { name?: string }).name === 'ConditionalCheckFailedException') return undefined;
+      throw new SessionUnavailableError();
+    }
+  }
+
+  async invalidate(revoked: RevokedSessionRecord): Promise<void> {
+    try {
+      await this.ddbClient.send(
+        new UpdateItemCommand({
+          TableName: this.tableName,
+          Key: { sessionId: { S: revoked.sessionId } },
+          UpdateExpression:
+            'SET invalidatedAt = if_not_exists(invalidatedAt, :invalidatedAt), ' +
+            'ownerSub = if_not_exists(ownerSub, :ownerSub), ' +
+            'clientId = if_not_exists(clientId, :clientId), ' +
+            'userId = if_not_exists(userId, :userId), ' +
+            'createdAt = if_not_exists(createdAt, :createdAt), ' +
+            'idleExpiresAt = if_not_exists(idleExpiresAt, :idleExpiresAt), ' +
+            '#ttl = if_not_exists(#ttl, :ttl) ' +
+            'ADD revision :one',
+          ConditionExpression: 'attribute_not_exists(sessionId) OR ownerSub = :ownerSub',
+          ExpressionAttributeNames: { '#ttl': 'ttl' }, // reserved word
+          ExpressionAttributeValues: marshall({
+            ':invalidatedAt': revoked.invalidatedAt,
+            ':ownerSub': revoked.ownerSub,
+            ':clientId': revoked.clientId,
+            ':userId': revoked.userId,
+            ':createdAt': revoked.createdAt,
+            ':idleExpiresAt': revoked.idleExpiresAt,
+            ':ttl': revoked.ttl,
+            ':one': 1,
+          }),
+        }),
+      );
+    } catch (err) {
+      if ((err as { name?: string }).name === 'ConditionalCheckFailedException') return;
       throw new SessionUnavailableError();
     }
   }

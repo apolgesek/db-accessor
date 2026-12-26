@@ -15,18 +15,50 @@ const REJECTION_MESSAGES: Record<SessionRejection, string> = {
   LOGIN_REQUIRED: 'Login required',
 };
 
-export type SessionOperation = 'establish' | 'observe' | 'recordActivity';
+export type SessionOperation = 'establish' | 'observe' | 'recordActivity' | 'invalidate';
 
-// Shared body of the session route handlers: claims, decision, response, structured log, and store failures.
-// Logs carry no tokens or session IDs.
+type SessionLog = (outcome: string, reason?: string) => void;
+
+// Session routes answered with the service's decision: a snapshot, or a coded rejection.
 export async function handleSessionOperation(
-  operation: SessionOperation,
+  operation: Exclude<SessionOperation, 'invalidate'>,
   event: APIGatewayProxyEvent,
   decide: (claims: SessionClaims) => Promise<SessionDecision>,
   options: { logSuccess: boolean },
 ): Promise<APIGatewayProxyResult> {
+  return withSessionClaims(operation, event, async (claims, log) => {
+    const decision = await decide(claims);
+    if (!decision.ok) {
+      log('rejected', decision.code);
+      return rejectionResponse(decision.code);
+    }
+
+    if (options.logSuccess) log(decision.created ? 'created' : 'returned');
+    return APIResponse.success(decision.created ? 201 : 200, decision.snapshot, NO_STORE);
+  });
+}
+
+// Logout is idempotent: 204 whatever state the session was in.
+export async function handleSessionInvalidation(
+  event: APIGatewayProxyEvent,
+  invalidate: (claims: SessionClaims) => Promise<void>,
+): Promise<APIGatewayProxyResult> {
+  return withSessionClaims('invalidate', event, async (claims, log) => {
+    await invalidate(claims);
+    log('invalidated');
+    return APIResponse.success(204, undefined, NO_STORE);
+  });
+}
+
+// Shared by all session route handlers: claims, structured log, and store failures. Logs carry no tokens or
+// session IDs.
+async function withSessionClaims(
+  operation: SessionOperation,
+  event: APIGatewayProxyEvent,
+  respond: (claims: SessionClaims, log: SessionLog) => Promise<APIGatewayProxyResult>,
+): Promise<APIGatewayProxyResult> {
   const startedAt = Date.now();
-  const log = (outcome: string, reason?: string) =>
+  const log: SessionLog = (outcome, reason) =>
     console.info(
       JSON.stringify({
         operation,
@@ -44,14 +76,7 @@ export async function handleSessionOperation(
   }
 
   try {
-    const decision = await decide(claims);
-    if (!decision.ok) {
-      log('rejected', decision.code);
-      return rejectionResponse(decision.code);
-    }
-
-    if (options.logSuccess) log(decision.created ? 'created' : 'returned');
-    return APIResponse.success(decision.created ? 201 : 200, decision.snapshot, NO_STORE);
+    return await respond(claims, log);
   } catch (err) {
     if (!(err instanceof SessionUnavailableError)) throw err;
 

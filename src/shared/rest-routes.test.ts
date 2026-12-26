@@ -36,6 +36,7 @@ describe('REST route table', () => {
     expect(lifecycleRoutes.map((route) => `${route.method} ${route.path}`)).toEqual([
       'POST /session',
       'GET /session',
+      'DELETE /session',
       'POST /session/activity',
     ]);
   });

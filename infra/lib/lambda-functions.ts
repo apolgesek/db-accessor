@@ -53,6 +53,7 @@ export interface ApplicationLambdaFunctions {
   adminGetPiiSuggestionsFn: lambda.IFunction;
   createSessionFn: lambda.IFunction;
   getSessionFn: lambda.IFunction;
+  deleteSessionFn: lambda.IFunction;
   recordSessionActivityFn: lambda.IFunction;
 }
 
@@ -102,13 +103,16 @@ export function createSessionLambdas(scope: Construct, options: CreateSessionLam
   const getSessionFn = createConfiguredLambda(scope, options, { fnName: 'get-session', environment });
   grantSessionTable(getSessionFn, ['dynamodb:GetItem']);
 
+  const deleteSessionFn = createConfiguredLambda(scope, options, { fnName: 'delete-session', environment });
+  grantSessionTable(deleteSessionFn, ['dynamodb:UpdateItem']);
+
   const recordSessionActivityFn = createConfiguredLambda(scope, options, {
     fnName: 'record-session-activity',
     environment,
   });
   grantSessionTable(recordSessionActivityFn, ['dynamodb:UpdateItem', 'dynamodb:GetItem']);
 
-  return { createSessionFn, getSessionFn, recordSessionActivityFn };
+  return { createSessionFn, getSessionFn, deleteSessionFn, recordSessionActivityFn };
 }
 
 export function createPiiDetectorLambda(scope: Construct, options: LambdaFactoryDefaults): lambda.IFunction {
@@ -476,7 +480,7 @@ export function createApplicationLambdaFunctions(
   tables.configuredTablesTable.grantReadData(adminGetPiiSuggestionsFn);
   tables.piiSuggestionsTable.grantReadData(adminGetPiiSuggestionsFn);
 
-  const { createSessionFn, getSessionFn, recordSessionActivityFn } = createSessionLambdas(scope, {
+  const { createSessionFn, getSessionFn, deleteSessionFn, recordSessionActivityFn } = createSessionLambdas(scope, {
     ...options,
     sessionsTable: tables.sessionsTable,
   });
@@ -510,6 +514,7 @@ export function createApplicationLambdaFunctions(
     adminGetPiiSuggestionsFn,
     createSessionFn,
     getSessionFn,
+    deleteSessionFn,
     recordSessionActivityFn,
   };
 }
