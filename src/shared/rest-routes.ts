@@ -54,6 +54,7 @@ export const REST_ROUTES = [
   },
   { method: 'POST', path: '/session', functionName: 'create-session', policy: 'sessionLifecycle' },
   { method: 'GET', path: '/session', functionName: 'get-session', policy: 'sessionLifecycle' },
+  { method: 'DELETE', path: '/session', functionName: 'delete-session', policy: 'sessionLifecycle' },
   {
     method: 'POST',
     path: '/session/activity',

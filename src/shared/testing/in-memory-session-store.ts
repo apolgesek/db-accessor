@@ -1,4 +1,4 @@
-import { rejectionFor, SessionClaims, SessionRecord } from '../session-policy';
+import { rejectionFor, RevokedSessionRecord, SessionClaims, SessionRecord } from '../session-policy';
 import { SessionStore, SessionUnavailableError } from '../session-store';
 
 // Test double with the same write conditions as the DynamoDB store.
@@ -28,5 +28,13 @@ export class InMemorySessionStore implements SessionStore {
     const extended = { ...record, idleExpiresAt, revision: record.revision + 1 };
     this.records.set(claims.sessionId, extended);
     return { ...extended };
+  }
+
+  async invalidate(revoked: RevokedSessionRecord): Promise<void> {
+    if (this.unavailable) throw new SessionUnavailableError();
+    const record = this.records.get(revoked.sessionId);
+    if (record && record.ownerSub !== revoked.ownerSub) return;
+
+    this.records.set(revoked.sessionId, { ...revoked, ...record, revision: (record?.revision ?? 0) + 1 });
   }
 }

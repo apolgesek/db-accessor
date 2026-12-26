@@ -63,12 +63,14 @@ describe('session infrastructure', () => {
       'dynamodb:GetItem',
       'dynamodb:UpdateItem',
     ]);
+    expect(sessionTableActions('db-accessor-dev-delete-session')).toEqual(['dynamodb:UpdateItem']);
   });
 
   test('configures the session Lambdas with the table and the metrics namespace', () => {
     for (const functionName of [
       'db-accessor-dev-create-session',
       'db-accessor-dev-get-session',
+      'db-accessor-dev-delete-session',
       'db-accessor-dev-record-session-activity',
     ]) {
       template.hasResourceProperties('AWS::Lambda::Function', {

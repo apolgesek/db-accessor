@@ -14,10 +14,11 @@ export class APIResponse {
     dataOrMessage?: T | string,
     options?: APIResponseOptions,
   ): APIGatewayProxyResult {
+    const content = typeof dataOrMessage === 'string' ? { message: dataOrMessage } : dataOrMessage;
     return {
       statusCode,
       headers: { ...CORS_HEADER, ...options?.headers },
-      body: JSON.stringify(typeof dataOrMessage === 'string' ? { message: dataOrMessage } : dataOrMessage),
+      body: content === undefined ? '' : JSON.stringify(content),
     };
   }
 

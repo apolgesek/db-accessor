@@ -1,6 +1,7 @@
 import {
   establishRejectionFor,
   IDLE_TIMEOUT_MS,
+  newRevokedSessionRecord,
   newSessionRecord,
   rejectionFor,
   SessionClaims,
@@ -51,6 +52,12 @@ export class SessionService {
     // No retry: the read only explains the refused write. A session still active lost the race to a deadline at
     // least as late, which is returned unchanged.
     return this.decideStored(await this.store.get(claims.sessionId), claims, now);
+  }
+
+  // Explicit logout, terminal and idempotent. A lineage without a session gets a revoked row, so it can never
+  // establish one later.
+  async invalidate(claims: SessionClaims): Promise<void> {
+    await this.store.invalidate(newRevokedSessionRecord(claims, this.clock()));
   }
 
   private decideStored(record: SessionRecord | undefined, claims: SessionClaims, now: number): SessionDecision {
