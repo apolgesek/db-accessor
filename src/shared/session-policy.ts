@@ -48,7 +48,8 @@ export function newSessionRecord(claims: SessionClaims, now: number): SessionRec
 
 export type RevokedSessionRecord = SessionRecord & { invalidatedAt: number };
 
-// The row of a lineage that is logged out before it was ever established: it never had an idle window.
+// What a logout stores for a lineage that has no row yet, so it never had an idle window. An existing row keeps
+// its own values.
 export function newRevokedSessionRecord(claims: SessionClaims, now: number): RevokedSessionRecord {
   return { ...newSessionRecord(claims, now), idleExpiresAt: now, invalidatedAt: now };
 }
