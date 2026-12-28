@@ -51,8 +51,8 @@ describe('GET /admin/request behind the session guard', () => {
   test('still refuses a requester with an active session', async () => {
     const result = await lambdaHandler(pendingRequests());
 
-    expect(result.statusCode).toBe(401);
-    expect(JSON.parse(result.body)).toEqual({ message: 'Unauthorized' });
+    expect(result.statusCode).toBe(403);
+    expect(JSON.parse(result.body)).toEqual({ message: 'Forbidden' });
     expect(tablesRead).toEqual(['sessions']);
   });
 

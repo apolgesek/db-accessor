@@ -33,7 +33,7 @@ Root and `infra/` have separate npm packages/lockfiles. Install dependencies wit
 - Use `LambdaHandler`, constructor injection, and `export const lambdaHandler = handlerInstance.handle.bind(handlerInstance)`.
 - Business REST handlers (route policy `session`) export `withSession(handlerInstance.handle.bind(handlerInstance))` instead. `rest-routes.test.ts` fails for an unwrapped one, and `lambda-functions.ts` gives each its sessions-table read access and environment from the route table. The guard answers an uncaught exception with a generic 500 and logs its name and stack frames, not its message, which can quote record keys or form data.
 - HTTP handlers use colocated Joi `request-schema.ts` and shared `APIResponse.success/error`; validation failures return `400, 'Invalid request'`. Internal Lambda/SQS handlers follow their event contracts.
-- Admin handlers enforce shared `isAdmin` even with API authorization. Use shared `toAppUsername`; `USERNAME_PREFIX` must be defined (empty is valid).
+- Admin handlers enforce shared `isAdmin` even with API authorization. They refuse non-administrators with 403: the UI takes a 401 without a session code for the end of the login. Use shared `toAppUsername`; `USERNAME_PREFIX` must be defined (empty is valid).
 - Use `interface` for implemented behavior contracts and `type` for DTOs/value objects. Keep LF line endings and existing formatting.
 - Prefer `Boolean(value)` over `!!value` when converting values to booleans.
 - Write evergreen comments: what the code alone cannot tell a future reader (intent, constraints, non-obvious reasons). Put the history of a change (an earlier bug, a rejected alternative, a decision reached in conversation) in the commit message or PR description.

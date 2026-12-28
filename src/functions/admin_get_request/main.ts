@@ -14,7 +14,7 @@ class LambdaHandler {
     const claims = event.requestContext?.authorizer?.claims ?? {};
 
     if (!isAdmin(claims)) {
-      return APIResponse.error(401, 'Unauthorized');
+      return APIResponse.error(403, 'Forbidden');
     }
 
     const queryParams = event.queryStringParameters || {};

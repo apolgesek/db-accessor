@@ -31,7 +31,7 @@ export class LambdaHandler {
 
   async handle(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
     const claims = event.requestContext?.authorizer?.claims ?? {};
-    if (!isAdmin(claims)) return APIResponse.error(401, 'Unauthorized');
+    if (!isAdmin(claims)) return APIResponse.error(403, 'Forbidden');
 
     let body: unknown;
     try {
