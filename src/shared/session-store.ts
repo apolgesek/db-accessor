@@ -24,20 +24,37 @@ export interface SessionStore {
   invalidate(revoked: RevokedSessionRecord): Promise<void>;
 }
 
-// The client must use `maxAttempts: 1`: an SDK retry would replay a write computed with an old `now`.
-export function createSessionStoreClient(): DynamoDBClient {
-  return new DynamoDBClient({ region: process.env.AWS_REGION, maxAttempts: 1 });
+type SessionStoreClients = { reads: DynamoDBClient; writes: DynamoDBClient };
+
+const REQUEST_TIMEOUT_MS = 2_000;
+
+// Lambda drops connections that idled while it was frozen, and the next request on one fails. A read is sent again.
+// A write is not, as a replay would carry the old `now` it was computed with, so it never uses a kept connection.
+// Reads and writes together must fit the Lambda timeout: a table that hangs is then reported as unavailable.
+function createSessionStoreClients(): SessionStoreClients {
+  const region = process.env.AWS_REGION;
+  const timeouts = { requestTimeout: REQUEST_TIMEOUT_MS, throwOnRequestTimeout: true };
+  const newConnections = { httpAgent: { keepAlive: false }, httpsAgent: { keepAlive: false } };
+  return {
+    reads: new DynamoDBClient({ region, maxAttempts: 2, requestHandler: timeouts }),
+    writes: new DynamoDBClient({ region, maxAttempts: 1, requestHandler: { ...timeouts, ...newConnections } }),
+  };
+}
+
+// The store the Lambdas use.
+export function createDynamoDbSessionStore(): DynamoDbSessionStore {
+  return new DynamoDbSessionStore(createSessionStoreClients(), process.env.SESSIONS_TABLE_NAME ?? '');
 }
 
 export class DynamoDbSessionStore implements SessionStore {
   constructor(
-    private readonly ddbClient: DynamoDBClient,
+    private readonly clients: SessionStoreClients,
     private readonly tableName: string,
   ) {}
 
   async create(record: SessionRecord): Promise<boolean> {
     try {
-      await this.ddbClient.send(
+      await this.clients.writes.send(
         new PutItemCommand({
           TableName: this.tableName,
           Item: marshall(record, { removeUndefinedValues: true }),
@@ -53,7 +70,7 @@ export class DynamoDbSessionStore implements SessionStore {
 
   async get(sessionId: string): Promise<SessionRecord | undefined> {
     try {
-      const { Item } = await this.ddbClient.send(
+      const { Item } = await this.clients.reads.send(
         new GetItemCommand({ TableName: this.tableName, Key: { sessionId: { S: sessionId } }, ConsistentRead: true }),
       );
       return Item ? (unmarshall(Item) as SessionRecord) : undefined;
@@ -64,7 +81,7 @@ export class DynamoDbSessionStore implements SessionStore {
 
   async extend(claims: SessionClaims, now: number, idleExpiresAt: number): Promise<SessionRecord | undefined> {
     try {
-      const { Attributes } = await this.ddbClient.send(
+      const { Attributes } = await this.clients.writes.send(
         new UpdateItemCommand({
           TableName: this.tableName,
           Key: { sessionId: { S: claims.sessionId } },
@@ -91,7 +108,7 @@ export class DynamoDbSessionStore implements SessionStore {
 
   async invalidate(revoked: RevokedSessionRecord): Promise<void> {
     try {
-      await this.ddbClient.send(
+      await this.clients.writes.send(
         new UpdateItemCommand({
           TableName: this.tableName,
           Key: { sessionId: { S: revoked.sessionId } },

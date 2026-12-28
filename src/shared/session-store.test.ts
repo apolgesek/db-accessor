@@ -1,3 +1,5 @@
+import http from 'http';
+import { AddressInfo } from 'net';
 import {
   ConditionalCheckFailedException,
   DynamoDBClient,
@@ -6,7 +8,7 @@ import {
   UpdateItemCommand,
 } from '@aws-sdk/client-dynamodb';
 import { SessionClaims, SessionRecord } from './session-policy';
-import { createSessionStoreClient, DynamoDbSessionStore, SessionUnavailableError } from './session-store';
+import { createDynamoDbSessionStore, DynamoDbSessionStore, SessionUnavailableError } from './session-store';
 
 const record: SessionRecord = {
   sessionId: 'lineage-1',
@@ -29,7 +31,8 @@ describe('DynamoDB session store', () => {
 
   beforeEach(() => {
     send = jest.fn();
-    store = new DynamoDbSessionStore({ send } as unknown as DynamoDBClient, 'sessions');
+    const client = { send } as unknown as DynamoDBClient;
+    store = new DynamoDbSessionStore({ reads: client, writes: client }, 'sessions');
   });
 
   test('creates a row only when its session ID has none', async () => {
@@ -174,10 +177,6 @@ describe('DynamoDB session store', () => {
     await expect(store.invalidate(revoked)).resolves.toBeUndefined();
   });
 
-  test('sends each timestamped write with a single SDK attempt', async () => {
-    await expect(createSessionStoreClient().config.maxAttempts()).resolves.toBe(1);
-  });
-
   test.each([
     ['create', () => store.create(record)],
     ['get', () => store.get('lineage-1')],
@@ -188,4 +187,72 @@ describe('DynamoDB session store', () => {
 
     await expect(call()).rejects.toBeInstanceOf(SessionUnavailableError);
   });
+});
+
+describe('session store connections', () => {
+  let server: http.Server;
+  let respond: (req: http.IncomingMessage, res: http.ServerResponse) => void;
+  let requests: { operation: string; socket: unknown }[];
+  let store: DynamoDbSessionStore;
+
+  const answer = (res: http.ServerResponse) =>
+    res.writeHead(200, { 'Content-Type': 'application/x-amz-json-1.0' }).end('{}');
+
+  beforeEach(async () => {
+    requests = [];
+    server = http.createServer((req, res) => {
+      requests.push({ operation: String(req.headers['x-amz-target']).split('.')[1], socket: req.socket });
+      respond(req, res);
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    jest.replaceProperty(process, 'env', {
+      ...process.env,
+      AWS_REGION: 'eu-central-1',
+      AWS_ACCESS_KEY_ID: 'test',
+      AWS_SECRET_ACCESS_KEY: 'test',
+      AWS_ENDPOINT_URL_DYNAMODB: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      SESSIONS_TABLE_NAME: 'sessions',
+    });
+    store = createDynamoDbSessionStore();
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  test('reads again when the connection kept from an earlier read was dropped', async () => {
+    respond = (req, res) =>
+      requests.filter(({ socket }) => socket === req.socket).length > 1 ? req.socket.destroy() : answer(res);
+
+    await expect(store.get('lineage-1')).resolves.toBeUndefined();
+    await expect(store.get('lineage-1')).resolves.toBeUndefined();
+
+    expect(requests).toHaveLength(3);
+  });
+
+  test('never repeats a write, and sends each on a connection of its own', async () => {
+    respond = (_req, res) => answer(res);
+    await store.create(record);
+    respond = (req) => req.socket.destroy();
+
+    await expect(store.extend(claims, 1, 2)).rejects.toThrow(SessionUnavailableError);
+
+    expect(requests.map(({ operation }) => operation)).toEqual(['PutItem', 'UpdateItem']);
+    expect(requests[1].socket).not.toBe(requests[0].socket);
+  });
+
+  test('gives up on a table that does not answer, well within the Lambda timeout', async () => {
+    respond = () => undefined;
+    const startedAt = Date.now();
+
+    await Promise.all([
+      expect(store.get('lineage-1')).rejects.toThrow(SessionUnavailableError),
+      expect(store.create(record)).rejects.toThrow(SessionUnavailableError),
+    ]);
+
+    expect(Date.now() - startedAt).toBeLessThan(5_000);
+    expect(requests.map(({ operation }) => operation).sort()).toEqual(['GetItem', 'GetItem', 'PutItem']);
+  }, 10_000);
 });

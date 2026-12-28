@@ -8,7 +8,6 @@ import * as lambda from 'aws-cdk-lib/aws-lambda';
 import * as lambdaEventSources from 'aws-cdk-lib/aws-lambda-event-sources';
 import * as events from 'aws-cdk-lib/aws-events';
 import * as eventTargets from 'aws-cdk-lib/aws-events-targets';
-import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
@@ -284,18 +283,6 @@ export function createApplicationLambdaFunctions(
       maxConcurrency: 5,
     }),
   );
-  new cloudwatch.Alarm(scope, `${projectName}-pii-scan-dlq-alarm`, {
-    alarmName: `${projectName}-pii-scan-dlq-visible`,
-    metric: messaging.piiScanDlq.metricApproximateNumberOfMessagesVisible(),
-    threshold: 1,
-    evaluationPeriods: 1,
-  });
-  new cloudwatch.Alarm(scope, `${projectName}-pii-scan-worker-errors-alarm`, {
-    alarmName: `${projectName}-pii-scan-worker-errors`,
-    metric: piiScanWorkerFn.metricErrors(),
-    threshold: 1,
-    evaluationPeriods: 1,
-  });
 
   getRecordFn.addToRolePolicy(
     new iam.PolicyStatement({
