@@ -3,6 +3,7 @@ import { DynamoDBDocumentClient, PutCommand } from '@aws-sdk/lib-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { getStsSession } from '../../shared/get-sts-session';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import { toAppUsername } from '../../shared/username';
 import { isAdmin } from '../../shared/auth';
 import {
@@ -22,7 +23,7 @@ class LambdaHandler {
   async handle(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
     const claims = event.requestContext?.authorizer?.claims ?? {};
     if (!isAdmin(claims)) {
-      return APIResponse.error(401, 'Unauthorized');
+      return APIResponse.error(403, 'Forbidden');
     }
 
     const body = JSON.parse(event.body || '{}');
@@ -104,4 +105,4 @@ class LambdaHandler {
 }
 
 const handlerInstance = new LambdaHandler(new DynamoDBClient({ region: process.env.AWS_REGION }));
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));

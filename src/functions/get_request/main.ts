@@ -1,6 +1,7 @@
 import { AttributeValue, DynamoDBClient, QueryCommand } from '@aws-sdk/client-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { ApprovedBy, EntityRequest } from '../../shared/entity-request';
 import { toAppUsername } from '../../shared/username';
@@ -11,52 +12,47 @@ class LambdaHandler {
   constructor(private readonly ddbClient: DynamoDBClient) {}
 
   async handle(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
-    try {
-      const claims = event.requestContext?.authorizer?.claims ?? {};
-      const username = toAppUsername(claims.username);
-      const pk = `USER#${username}`;
+    const claims = event.requestContext?.authorizer?.claims ?? {};
+    const username = toAppUsername(claims.username);
+    const pk = `USER#${username}`;
 
-      let items: EntityRequest[] = [];
-      let lastEvaluatedKey: Record<string, AttributeValue> | undefined;
+    let items: EntityRequest[] = [];
+    let lastEvaluatedKey: Record<string, AttributeValue> | undefined;
 
-      do {
-        const cmd = new QueryCommand({
-          TableName: process.env.GRANTS_TABLE_NAME,
-          ScanIndexForward: false,
-          KeyConditionExpression: '#pk = :pk',
-          ExpressionAttributeNames: {
-            '#pk': 'pk',
-          },
-          ExpressionAttributeValues: {
-            ':pk': { S: pk },
-          },
-          ExclusiveStartKey: lastEvaluatedKey,
-        });
-
-        const res = await this.ddbClient.send(cmd);
-
-        for (const it of res.Items ?? []) {
-          items.push(unmarshall(it) as EntityRequest);
-        }
-
-        lastEvaluatedKey = res.LastEvaluatedKey;
-      } while (lastEvaluatedKey);
-
-      const now = Date.now();
-      items = items.map((item) => ({
-        ...item,
-        isAvailable: this.setIsAvailable(item, now),
-      }));
-
-      return APIResponse.success(200, {
-        userId: username,
-        count: items.length,
-        items,
+    do {
+      const cmd = new QueryCommand({
+        TableName: process.env.GRANTS_TABLE_NAME,
+        ScanIndexForward: false,
+        KeyConditionExpression: '#pk = :pk',
+        ExpressionAttributeNames: {
+          '#pk': 'pk',
+        },
+        ExpressionAttributeValues: {
+          ':pk': { S: pk },
+        },
+        ExclusiveStartKey: lastEvaluatedKey,
       });
-    } catch (err) {
-      console.error('Token verification failed:', err);
-      return APIResponse.error(401, 'Invalid token');
-    }
+
+      const res = await this.ddbClient.send(cmd);
+
+      for (const it of res.Items ?? []) {
+        items.push(unmarshall(it) as EntityRequest);
+      }
+
+      lastEvaluatedKey = res.LastEvaluatedKey;
+    } while (lastEvaluatedKey);
+
+    const now = Date.now();
+    items = items.map((item) => ({
+      ...item,
+      isAvailable: this.setIsAvailable(item, now),
+    }));
+
+    return APIResponse.success(200, {
+      userId: username,
+      count: items.length,
+      items,
+    });
   }
 
   private setIsAvailable(item: EntityRequest, now: number): boolean {
@@ -69,4 +65,4 @@ class LambdaHandler {
 }
 
 const handlerInstance = new LambdaHandler(new DynamoDBClient({ region: process.env.AWS_REGION }));
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));

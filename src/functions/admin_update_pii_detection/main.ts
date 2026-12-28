@@ -13,6 +13,7 @@ import {
 import { PiiScanTask } from '../../shared/pii-scan';
 import { IPiiScanTaskPublisher, PiiScanTaskPublisher } from '../../shared/pii-scan-task-publisher';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import { toAppUsername } from '../../shared/username';
 import { requestSchema } from './request-schema';
 
@@ -30,7 +31,7 @@ export class LambdaHandler {
 
   async handle(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
     const claims = event.requestContext?.authorizer?.claims ?? {};
-    if (!isAdmin(claims)) return APIResponse.error(401, 'Unauthorized');
+    if (!isAdmin(claims)) return APIResponse.error(403, 'Forbidden');
 
     let body: unknown;
     try {
@@ -114,4 +115,4 @@ const handlerInstance = new LambdaHandler(
     process.env.PII_SCAN_QUEUE_URL ?? '',
   ),
 );
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));

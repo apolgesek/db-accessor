@@ -2,6 +2,7 @@ import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import { ACTIVE_RULESET_SK, ActiveRulesetSnapshot, getRulesetSnapshotPk } from '../../shared/ruleset';
 import { requestSchema } from './request-schema';
 import { isAdmin } from '../../shared/auth';
@@ -13,7 +14,7 @@ class LambdaHandler {
     const claims = event.requestContext?.authorizer?.claims ?? {};
 
     if (!isAdmin(claims)) {
-      return APIResponse.error(401, 'Unauthorized');
+      return APIResponse.error(403, 'Forbidden');
     }
 
     const queryParams = event.queryStringParameters || {};
@@ -49,4 +50,4 @@ class LambdaHandler {
 }
 
 const handlerInstance = new LambdaHandler(new DynamoDBClient({ region: process.env.AWS_REGION }));
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));

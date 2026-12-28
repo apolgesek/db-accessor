@@ -3,6 +3,7 @@ import { marshall, unmarshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { EntityRequest } from '../../shared/entity-request';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import { toAppUsername } from '../../shared/username';
 import { requestSchema } from './request-schema';
 
@@ -69,4 +70,4 @@ class LambdaHandler {
 }
 
 const handlerInstance = new LambdaHandler(new DynamoDBClient({ region: process.env.AWS_REGION }));
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));

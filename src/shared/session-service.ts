@@ -43,6 +43,11 @@ export class SessionService {
     return this.decideStored(await this.store.get(claims.sessionId), claims, now);
   }
 
+  // Whether protected work may run for these claims right now. Read only, like `observe`.
+  async admit(claims: SessionClaims): Promise<SessionDecision> {
+    return this.observe(claims);
+  }
+
   // Qualifying activity: the only operation that extends.
   async recordActivity(claims: SessionClaims): Promise<SessionDecision> {
     const now = this.clock();

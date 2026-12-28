@@ -6,7 +6,7 @@ import { SessionDecision } from './session-service';
 import { SessionUnavailableError } from './session-store';
 import { toAppUsername } from './username';
 
-const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };
+export const NO_STORE = { headers: { 'Cache-Control': 'no-store' } };
 
 const REJECTION_MESSAGES: Record<SessionRejection, string> = {
   SESSION_REQUIRED: 'Session required',
@@ -15,13 +15,13 @@ const REJECTION_MESSAGES: Record<SessionRejection, string> = {
   LOGIN_REQUIRED: 'Login required',
 };
 
-export type SessionOperation = 'establish' | 'observe' | 'recordActivity' | 'invalidate';
+export type SessionOperation = 'establish' | 'observe' | 'recordActivity' | 'invalidate' | 'admit';
 
 type SessionLog = (outcome: string, reason?: string) => void;
 
 // Session routes answered with the service's decision: a snapshot, or a coded rejection.
 export async function handleSessionOperation(
-  operation: Exclude<SessionOperation, 'invalidate'>,
+  operation: Exclude<SessionOperation, 'invalidate' | 'admit'>,
   event: APIGatewayProxyEvent,
   decide: (claims: SessionClaims) => Promise<SessionDecision>,
   options: { logSuccess: boolean },
@@ -50,13 +50,27 @@ export async function handleSessionInvalidation(
   });
 }
 
-// Shared by all session route handlers: claims, structured log, and store failures. Logs carry no tokens or
-// session IDs.
-async function withSessionClaims(
+// Business routes: the response that refuses the request, or undefined when its session admits it.
+export async function refuseUnlessAdmitted(
+  event: APIGatewayProxyEvent,
+  admit: (claims: SessionClaims) => Promise<SessionDecision>,
+): Promise<APIGatewayProxyResult | undefined> {
+  return withSessionClaims('admit', event, async (claims, log) => {
+    const decision = await admit(claims);
+    if (decision.ok) return undefined;
+
+    log('rejected', decision.code);
+    return rejectionResponse(decision.code);
+  });
+}
+
+// Shared by the session route handlers and the guard: claims, structured log, and store failures. Logs carry no
+// tokens or session IDs.
+async function withSessionClaims<T extends APIGatewayProxyResult | undefined>(
   operation: SessionOperation,
   event: APIGatewayProxyEvent,
-  respond: (claims: SessionClaims, log: SessionLog) => Promise<APIGatewayProxyResult>,
-): Promise<APIGatewayProxyResult> {
+  respond: (claims: SessionClaims, log: SessionLog) => Promise<T>,
+): Promise<T | APIGatewayProxyResult> {
   const startedAt = Date.now();
   const log: SessionLog = (outcome, reason) =>
     console.info(

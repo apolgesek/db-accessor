@@ -5,10 +5,31 @@ import * as logs from 'aws-cdk-lib/aws-logs';
 import { createCognitoResources } from '../lib/cognito';
 import { createDynamoDbTables } from '../lib/dynamodb-tables';
 import { createSessionLambdas } from '../lib/lambda-functions';
+import { REST_ROUTES } from '../../src/shared/rest-routes';
 import { createOperationalFailureAlarm } from '../lib/operational-alarms';
+import { DbAccessorStack } from '../lib/stack';
 
 // Skips Lambda bundling so the template synthesizes without esbuild.
-const newStack = () => new cdk.Stack(new cdk.App({ context: { 'aws:cdk:bundling-stacks': [] } }), 'Test');
+const newApp = () => new cdk.App({ context: { 'aws:cdk:bundling-stacks': [] } });
+const newStack = () => new cdk.Stack(newApp(), 'Test');
+
+const lambdaProperties = (template: Template, functionName: string) =>
+  Object.values(template.findResources('AWS::Lambda::Function')).find(
+    (fn) => fn.Properties.FunctionName === functionName,
+  )!.Properties;
+
+// What the Lambda's role may do with the sessions table.
+function sessionTableActions(template: Template, tableLogicalId: string, functionName: string): string[] {
+  const tableArn = { 'Fn::GetAtt': [tableLogicalId, 'Arn'] };
+  const role = lambdaProperties(template, functionName).Role['Fn::GetAtt'][0];
+
+  return Object.values(template.findResources('AWS::IAM::Policy'))
+    .filter((policy) => JSON.stringify(policy.Properties.Roles).includes(role))
+    .flatMap((policy) => policy.Properties.PolicyDocument.Statement)
+    .filter((statement) => [statement.Resource].flat().some((r) => JSON.stringify(r) === JSON.stringify(tableArn)))
+    .flatMap((statement) => [statement.Action].flat())
+    .sort();
+}
 
 describe('session infrastructure', () => {
   let template: Template;
@@ -42,28 +63,12 @@ describe('session infrastructure', () => {
   });
 
   test('gives each session Lambda only the table actions it needs', () => {
-    const tableArn = { 'Fn::GetAtt': [tableLogicalId, 'Arn'] };
-    const sessionTableActions = (functionName: string) => {
-      const policies = template.findResources('AWS::IAM::Policy');
-      const role = Object.values(template.findResources('AWS::Lambda::Function')).find(
-        (fn) => fn.Properties.FunctionName === functionName,
-      )!.Properties.Role['Fn::GetAtt'][0];
+    const actions = (functionName: string) => sessionTableActions(template, tableLogicalId, functionName);
 
-      return Object.values(policies)
-        .filter((policy) => JSON.stringify(policy.Properties.Roles).includes(role))
-        .flatMap((policy) => policy.Properties.PolicyDocument.Statement)
-        .filter((statement) => JSON.stringify(statement.Resource) === JSON.stringify(tableArn))
-        .flatMap((statement) => [statement.Action].flat())
-        .sort();
-    };
-
-    expect(sessionTableActions('db-accessor-dev-create-session')).toEqual(['dynamodb:GetItem', 'dynamodb:PutItem']);
-    expect(sessionTableActions('db-accessor-dev-get-session')).toEqual(['dynamodb:GetItem']);
-    expect(sessionTableActions('db-accessor-dev-record-session-activity')).toEqual([
-      'dynamodb:GetItem',
-      'dynamodb:UpdateItem',
-    ]);
-    expect(sessionTableActions('db-accessor-dev-delete-session')).toEqual(['dynamodb:UpdateItem']);
+    expect(actions('db-accessor-dev-create-session')).toEqual(['dynamodb:GetItem', 'dynamodb:PutItem']);
+    expect(actions('db-accessor-dev-get-session')).toEqual(['dynamodb:GetItem']);
+    expect(actions('db-accessor-dev-record-session-activity')).toEqual(['dynamodb:GetItem', 'dynamodb:UpdateItem']);
+    expect(actions('db-accessor-dev-delete-session')).toEqual(['dynamodb:UpdateItem']);
   });
 
   test('configures the session Lambdas with the table and the metrics namespace', () => {
@@ -101,6 +106,40 @@ describe('session infrastructure', () => {
       TreatMissingData: 'notBreaching',
     });
   });
+});
+
+describe('session guard infrastructure', () => {
+  let template: Template;
+  let tableLogicalId: string;
+
+  beforeAll(() => {
+    template = Template.fromStack(
+      new DbAccessorStack(newApp(), 'Test', {
+        projectName: 'db-accessor',
+        stage: 'dev',
+        domain: 'example.com',
+        hostedZoneName: 'example.com',
+      }),
+    );
+    [tableLogicalId] = Object.keys(
+      template.findResources('AWS::DynamoDB::Table', { Properties: { TableName: 'db-accessor-dev-sessions' } }),
+    );
+  });
+
+  test.each(REST_ROUTES.filter((route) => route.policy === 'session'))(
+    'lets the Lambda of $method $path read sessions, and nothing more, and report store failures',
+    ({ functionName }) => {
+      const deployedName = `db-accessor-dev-${functionName}`;
+
+      expect(sessionTableActions(template, tableLogicalId, deployedName)).toEqual(['dynamodb:GetItem']);
+      expect(lambdaProperties(template, deployedName).Environment.Variables).toMatchObject({
+        SESSIONS_TABLE_NAME: { Ref: tableLogicalId },
+        METRICS_NAMESPACE: 'db-accessor-dev',
+        COGNITO_CLIENT_ID: { Ref: expect.any(String) },
+        USERNAME_PREFIX: expect.any(String),
+      });
+    },
+  );
 });
 
 describe('Cognito web client', () => {

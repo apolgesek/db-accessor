@@ -13,6 +13,7 @@ import { EntityRequest } from '../../shared/entity-request';
 import { getStsSession } from '../../shared/get-sts-session';
 import { IssueTrackingAuditEvent } from '../../shared/issue-tracking-audit-event';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import {
   ACTIVE_RULESET_SK,
   ActiveRulesetSnapshot,
@@ -218,4 +219,4 @@ const handlerInstance = new LambdaHandler(
     process.env.ISSUE_TRACKING_AUDIT_QUEUE_URL,
   ),
 );
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));

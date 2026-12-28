@@ -5,6 +5,7 @@ import { isAdmin } from '../../shared/auth';
 import { CONFIGURED_TABLE_SK, ConfiguredDynamoDbTable, getConfiguredTablePk } from '../../shared/configured-table';
 import { PII_SUGGESTION_STATE_SK, PiiSuggestionState, getPiiSuggestionPk } from '../../shared/pii-scan';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import { requestSchema } from './request-schema';
 
 export class LambdaHandler {
@@ -16,7 +17,7 @@ export class LambdaHandler {
 
   async handle(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
     const claims = event.requestContext?.authorizer?.claims ?? {};
-    if (!isAdmin(claims)) return APIResponse.error(401, 'Unauthorized');
+    if (!isAdmin(claims)) return APIResponse.error(403, 'Forbidden');
 
     const result = requestSchema.validate(event.queryStringParameters || {});
     if (result.error) return APIResponse.error(400, 'Invalid request');
@@ -57,4 +58,4 @@ export class LambdaHandler {
 }
 
 const handlerInstance = new LambdaHandler(new DynamoDBClient({ region: process.env.AWS_REGION }));
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));
