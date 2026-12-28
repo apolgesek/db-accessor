@@ -2,6 +2,7 @@ import { APIGatewayRequestAuthorizerEvent } from 'aws-lambda';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
 import { JwtParseError } from 'aws-jwt-verify/error';
 import { SessionService } from '../../shared/session-service';
+import { captureLogs } from '../../shared/testing/captured-logs';
 import { InMemorySessionStore } from '../../shared/testing/in-memory-session-store';
 import { sessionClaims } from '../../shared/testing/session-events';
 import { activeSessionRecord } from '../../shared/testing/session-records';
@@ -26,10 +27,7 @@ describe('websocket authorizer', () => {
     process.env.COGNITO_CLIENT_ID = 'web-client';
     process.env.USERNAME_PREFIX = 'external-idp_';
     process.env.METRICS_NAMESPACE = 'db-accessor-test';
-    const spies = (['log', 'info', 'warn', 'error'] as const).map((level) =>
-      jest.spyOn(console, level).mockImplementation(),
-    );
-    logged = () => spies.flatMap((spy) => spy.mock.calls.flat().map(String)).join('\n');
+    logged = captureLogs();
     mockVerify.mockReset();
     store = new InMemorySessionStore();
     handler = new LambdaHandler(new SessionService(store, () => NOW));
@@ -105,8 +103,13 @@ describe('websocket authorizer', () => {
     mockVerify.mockRejectedValue(new Error('Token expired'));
 
     expectDenied(await handler.handle(createEvent({ token: 'token-1' })));
-    expect(logged()).toContain('Token expired');
-    expect(logged()).toContain('request-1');
+    expect(JSON.parse(logged())).toEqual({
+      operation: 'authorizeConnection',
+      outcome: 'failed',
+      reason: 'Token expired',
+      requestId: 'request-1',
+      latencyMs: expect.any(Number),
+    });
   });
 
   test('denies an unreadable token without logging any part of it', async () => {

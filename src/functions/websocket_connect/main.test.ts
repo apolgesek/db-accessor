@@ -1,6 +1,7 @@
 import { DynamoDBClient, PutItemCommand } from '@aws-sdk/client-dynamodb';
 import { APIGatewayProxyEvent } from 'aws-lambda';
 import { SessionService } from '../../shared/session-service';
+import { captureLogs } from '../../shared/testing/captured-logs';
 import { InMemorySessionStore } from '../../shared/testing/in-memory-session-store';
 import { activeSessionRecord } from '../../shared/testing/session-records';
 import { LambdaHandler } from './main';
@@ -18,10 +19,7 @@ describe('websocket connect', () => {
     process.env.USERNAME_PREFIX = 'external-idp_';
     process.env.METRICS_NAMESPACE = 'db-accessor-test';
     process.env.WEBSOCKET_CONNECTIONS_TABLE_NAME = 'connections';
-    const spies = (['log', 'info', 'warn', 'error'] as const).map((level) =>
-      jest.spyOn(console, level).mockImplementation(),
-    );
-    logged = () => spies.flatMap((spy) => spy.mock.calls.flat().map(String)).join('\n');
+    logged = captureLogs();
     store = new InMemorySessionStore();
     send = jest.fn().mockResolvedValue({});
     handler = new LambdaHandler({ send } as unknown as DynamoDBClient, new SessionService(store, () => NOW));

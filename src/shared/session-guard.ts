@@ -1,7 +1,7 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { errorSummary } from './error-summary';
 import { APIResponse } from './response';
-import { NO_STORE, refuseUnlessAdmitted, restSessionRequest } from './session-http';
+import { admitRequest, NO_STORE, restSessionRequest } from './session-http';
 import { createSessionService, SessionService } from './session-service';
 
 type RestHandler = (event: APIGatewayProxyEvent) => Promise<APIGatewayProxyResult>;
@@ -17,8 +17,8 @@ export function withSession(
   const guarded: RestHandler = async (event) => {
     const startedAt = Date.now();
     try {
-      const refusal = await refuseUnlessAdmitted(restSessionRequest(event), (claims) => sessionService.admit(claims));
-      if (refusal) return refusal;
+      const admission = await admitRequest(restSessionRequest(event), sessionService);
+      if ('refusal' in admission) return admission.refusal;
 
       const response = await handler(event);
       return { ...response, headers: { ...response.headers, ...NO_STORE.headers } };

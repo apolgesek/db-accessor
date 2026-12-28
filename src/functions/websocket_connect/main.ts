@@ -1,8 +1,7 @@
 import { DynamoDBClient, PutItemCommand } from '@aws-sdk/client-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
-import { refuseUnlessAdmitted } from '../../shared/session-http';
+import { admitRequest } from '../../shared/session-http';
 import { createSessionService, SessionService } from '../../shared/session-service';
-import { toAppUsername } from '../../shared/username';
 
 // Stores a notification connection bound to its browser login session. The session can end between the authorizer
 // and this handler, so it is checked again here. Never extends it.
@@ -14,21 +13,22 @@ export class LambdaHandler {
 
   async handle(event: APIGatewayProxyEvent): Promise<APIGatewayProxyResult> {
     const { connectionId, requestId } = event.requestContext;
-    const claims = event.requestContext.authorizer ?? {}; // set by the WebSocket authorizer
-    const userId = claims.username ? toAppUsername(claims.username) : '';
 
     if (!connectionId) {
       return { statusCode: 400, body: 'Missing connectionId' };
     }
 
+    // The WebSocket authorizer passes the token's claims as its context.
+    const admission = await admitRequest(
+      { claims: event.requestContext.authorizer ?? {}, requestId },
+      this.sessionService,
+    );
+    if ('refusal' in admission) return admission.refusal;
+
+    const { userId, sessionId, ownerSub } = admission.claims;
     if (!userId) {
       return { statusCode: 400, body: 'Missing userId' };
     }
-
-    const refusal = await refuseUnlessAdmitted({ claims, requestId }, (sessionClaims) =>
-      this.sessionService.admit(sessionClaims),
-    );
-    if (refusal) return refusal;
 
     await this.ddbClient.send(
       new PutItemCommand({
@@ -36,8 +36,8 @@ export class LambdaHandler {
         Item: {
           connectionId: { S: connectionId },
           userId: { S: userId },
-          sessionId: { S: claims.origin_jti },
-          ownerSub: { S: claims.sub },
+          sessionId: { S: sessionId },
+          ownerSub: { S: ownerSub },
           connectedAt: { S: new Date().toISOString() },
           ttl: { N: Math.floor(Date.now() / 1000 + 86_400).toString() },
         },

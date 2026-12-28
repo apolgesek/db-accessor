@@ -8,6 +8,7 @@ import { marshall } from '@aws-sdk/util-dynamodb';
 import { SQSEvent } from 'aws-lambda';
 import { SessionService } from '../../shared/session-service';
 import { SessionUnavailableError } from '../../shared/session-store';
+import { captureLogs } from '../../shared/testing/captured-logs';
 import { InMemorySessionStore } from '../../shared/testing/in-memory-session-store';
 import { activeSessionRecord } from '../../shared/testing/session-records';
 import { createWebSocketClient, DynamoDbNotificationStore, LambdaHandler, WebSocketNotifier } from './main';
@@ -28,10 +29,7 @@ describe('request status notification worker', () => {
   beforeEach(() => {
     process.env.COGNITO_CLIENT_ID = 'web-client';
     process.env.METRICS_NAMESPACE = 'db-accessor-test';
-    const spies = (['log', 'info', 'warn', 'error'] as const).map((level) =>
-      jest.spyOn(console, level).mockImplementation(),
-    );
-    logged = () => spies.flatMap((spy) => spy.mock.calls.flat().map(String)).join('\n');
+    logged = captureLogs();
 
     sessions = new InMemorySessionStore();
     sessions.records.set('lineage-1', activeSessionRecord(NOW));
@@ -127,6 +125,29 @@ describe('request status notification worker', () => {
     expect(logged()).toContain('SessionUnavailableError');
     expect(logged()).toContain('message-1');
     expect(logged()).not.toContain('lineage-1');
+  });
+
+  test('logs why each destination was skipped or failed', async () => {
+    connections = [connection('connection-expired', 'lineage-3'), active, activeElsewhere];
+    sessions.records.set('lineage-3', activeSessionRecord(NOW, { sessionId: 'lineage-3', idleExpiresAt: NOW }));
+    post.mockRejectedValueOnce(new TypeError('first')).mockRejectedValueOnce(new RangeError('second'));
+
+    await handler.handle(createEvent());
+
+    const lines = logged()
+      .split('\n')
+      .map((line) => JSON.parse(line))
+      .filter(({ operation }) => operation === 'deliver');
+    expect(lines).toHaveLength(3);
+    for (const [outcome, reason] of [
+      ['skipped', 'SESSION_EXPIRED'],
+      ['failed', 'TypeError'],
+      ['failed', 'RangeError'],
+    ]) {
+      expect(lines).toContainEqual(
+        expect.objectContaining({ outcome, reason, messageId: 'message-1', latencyMs: expect.any(Number) }),
+      );
+    }
   });
 
   test('checks the session again when the record is retried', async () => {

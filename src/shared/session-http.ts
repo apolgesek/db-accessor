@@ -2,7 +2,7 @@ import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { recordOperationalFailure } from './operational-metrics';
 import { APIResponse } from './response';
 import { SessionClaims, SessionRejection } from './session-policy';
-import { SessionDecision } from './session-service';
+import { SessionDecision, SessionService } from './session-service';
 import { SessionUnavailableError } from './session-store';
 import { toAppUsername } from './username';
 
@@ -57,24 +57,25 @@ export async function handleSessionInvalidation(
   });
 }
 
-// Business routes and WebSocket connections: the response that refuses the request, or undefined when its session
-// admits it.
-export async function refuseUnlessAdmitted(
+// Business routes and WebSocket connections: the identity whose active session admits the request, or the response
+// that refuses it.
+export async function admitRequest(
   request: SessionRequest,
-  admit: (claims: SessionClaims) => Promise<SessionDecision>,
-): Promise<APIGatewayProxyResult | undefined> {
-  return withSessionClaims('admit', request, async (claims, log) => {
-    const decision = await admit(claims);
-    if (decision.ok) return undefined;
+  sessionService: Pick<SessionService, 'admit'>,
+): Promise<{ claims: SessionClaims } | { refusal: APIGatewayProxyResult }> {
+  const result = await withSessionClaims('admit', request, async (claims, log) => {
+    const decision = await sessionService.admit(claims);
+    if (decision.ok) return { claims };
 
     log('rejected', decision.code);
     return rejectionResponse(decision.code);
   });
+  return 'claims' in result ? result : { refusal: result };
 }
 
 // Shared by the session route handlers and every admission: claims, structured log, and store failures. Logs carry
 // no tokens or session IDs.
-async function withSessionClaims<T extends APIGatewayProxyResult | undefined>(
+async function withSessionClaims<T>(
   operation: SessionOperation,
   request: SessionRequest,
   respond: (claims: SessionClaims, log: SessionLog) => Promise<T>,

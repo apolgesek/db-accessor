@@ -11,7 +11,7 @@ import { RequestNotification } from '../../shared/request-notification';
 import { getRequestIdFromSk, RequestStatusEvent } from '../../shared/request-status-event';
 import { createSessionService, SessionService } from '../../shared/session-service';
 
-// Connections stored before sessions were enforced have no session or owner.
+// A connection without both a session and its owner never receives notifications.
 type Connection = { connectionId: string; sessionId?: string; ownerSub?: string };
 
 export class DynamoDbNotificationStore {
@@ -131,7 +131,7 @@ export class LambdaHandler {
       try {
         await this.processRecord(record);
       } catch (error) {
-        log('failed', { messageId: record.messageId, latencyMs: Date.now() - startedAt, ...errorSummary(error) });
+        log('notify', 'failed', record.messageId, startedAt, errorSummary(error));
         recordOperationalFailure('notify');
         batchItemFailures.push({ itemIdentifier: record.messageId });
       }
@@ -175,13 +175,19 @@ export class LambdaHandler {
   }
 
   private async deliver(connection: Connection, notification: RequestNotification, messageId: string): Promise<void> {
-    const rejection = await this.rejectionFor(connection, notification.userId);
-    if (rejection) {
-      log('skipped', { messageId, reason: rejection });
-      return;
-    }
+    const startedAt = Date.now();
+    try {
+      const reason = await this.rejectionFor(connection, notification.userId);
+      if (reason) {
+        log('deliver', 'skipped', messageId, startedAt, { reason });
+        return;
+      }
 
-    await this.sendToConnection(connection.connectionId, notification);
+      await this.sendToConnection(connection.connectionId, notification);
+    } catch (error) {
+      log('deliver', 'failed', messageId, startedAt, errorSummary(error));
+      throw error;
+    }
   }
 
   // Why the connection may not receive notifications right now, or undefined when its session is active.
@@ -223,10 +229,17 @@ function parseRequestStatusEvent(body: string): RequestStatusEvent {
   return parsed;
 }
 
-// Carries no session IDs and nothing of the notification.
-function log(outcome: 'skipped' | 'failed', details: Record<string, unknown>): void {
+// `notify` covers one SQS record, `deliver` one of its destinations. Carries no session IDs and nothing of the
+// notification.
+function log(
+  operation: 'notify' | 'deliver',
+  outcome: 'skipped' | 'failed',
+  messageId: string,
+  startedAt: number,
+  details: { reason: string; stack?: string[] },
+): void {
   const write = outcome === 'failed' ? console.warn : console.info;
-  write(JSON.stringify({ operation: 'notify', outcome, ...details }));
+  write(JSON.stringify({ operation, outcome, messageId, latencyMs: Date.now() - startedAt, ...details }));
 }
 
 const handlerInstance = new LambdaHandler(
