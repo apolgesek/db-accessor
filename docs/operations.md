@@ -1,0 +1,71 @@
+# Operations
+
+## Releasing browser login sessions
+
+The backend refuses requests without an active browser login session, and the UI cannot start without the session routes. An environment that has neither yet gets them in three steps:
+
+1. **Backend `v0.42.0`**: the session routes, without enforcement. The UI that is already deployed keeps working.
+2. **UI `v0.18.3` or later**: starts and follows sessions. Release it soon after step 1, which also shortens access tokens to 15 minutes; an older UI can sign users out when it renews them.
+3. **Backend `v0.44.0` or later**: refuses REST requests and WebSocket connections without an active session. Tabs still running an older UI are refused until they reload.
+
+Any other order locks users out: the UI first shows "Your session could not be started" to everyone, and enforcement first refuses every request of the old UI.
+
+Production releases of the backend run through the "Deploy to Prod" workflow, which takes the release tag. The UI repository deploys to dev only, and its `config.json` holds dev addresses, so it needs a production deployment before step 2.
+
+### Rolling back
+
+- **Backend:** never go below `v0.44.0` once it is live. Older versions accept WebSocket connections without a session, and `v0.42.0` and older also accept REST requests without one. Fix forward, or leave the affected access unavailable.
+- **UI:** never go back to a version without session support while the backend enforces sessions.
+
+## Alarms
+
+Every alarm notifies the SNS topic `<project>-<stage>-operational-alarms`, whose ARN is the stack output `OperationalAlarmsTopicArn`. The stack creates no subscriptions, so nobody is notified until someone subscribes, once per environment:
+
+```bash
+aws sns subscribe --topic-arn <OperationalAlarmsTopicArn> --protocol email --notification-endpoint <address>
+```
+
+The recipient must confirm the subscription through the email they receive.
+
+| Alarm (after `<project>-<stage>-`) | Meaning | What to do |
+| --- | --- | --- |
+| `operational-failures` | A Lambda handled a failure that does not count as a Lambda error. The log line before the metric names the `operation`. | `notify`: a notification failed and SQS retries it; its log names the cause, which can also be the sessions table. Any other: the sessions table could not be used, and the request was answered with 503. See below. |
+| `request-status-notification-dlq-visible` | A status notification failed three times. | Fix the cause in the logs of `request-status-notification-worker`, then redrive the DLQ to its source queue. Messages are kept for 14 days. |
+| `pii-scan-dlq-visible` | A PII scan task failed three times. | Fix the cause in the logs of `pii-scan-worker`, then redrive the DLQ. |
+| `pii-scan-worker-errors` | A run of the PII scan worker failed. | Check its logs. SQS retries the task. |
+
+Redriving a notification stores it again, so one that was already read becomes unread. It reaches only browsers whose session is active at that moment; others see it when they load their notifications.
+
+### The sessions table is unavailable
+
+Access fails closed: no request passes while the session cannot be checked, so a longer outage stops the whole application. Users see a locked page with Retry, or the setup error when they open the application. Nobody is signed out for it, but idle deadlines keep running.
+
+1. Look for `"reason":"SESSION_UNAVAILABLE"` in the Lambda logs. One or two in isolation are a failed request, which the user can repeat.
+2. For repeated failures check the table `<project>-<stage>-sessions` for throttling, the Lambda's permissions on it, and the AWS Health status of DynamoDB.
+3. Do not remove the session check to restore access.
+
+## Session API contract
+
+Shared by this repository and `db-accessor-ui`. All routes need a Cognito access token of the web client; the session ID is its `origin_jti` claim. Answers carry `Cache-Control: no-store`.
+
+| Route | Success | Effect |
+| --- | --- | --- |
+| `POST /session` | 201 created, 200 already active | Starts the session of a login once. Never extends it. |
+| `GET /session` | 200 | Reports the session. Never extends it. |
+| `POST /session/activity` | 200 | Moves the idle deadline to 15 minutes from now, never backward. |
+| `DELETE /session` | 204 | Ends the session for good, whatever state it was in. |
+
+The first three answer with `{ sessionId, serverNow, idleExpiresAt, revision }`. Times are epoch milliseconds, and `revision` grows with every change.
+
+Session routes and business routes refuse with these codes in the body's `code`:
+
+| Status | Code | Meaning | UI |
+| --- | --- | --- | --- |
+| 401 | `SESSION_EXPIRED` | The idle deadline passed. | Signs out: inactivity |
+| 401 | `SESSION_REVOKED` | The user signed out. | Signs out: signed out |
+| 401 | `SESSION_REQUIRED` | The login has no session. | Signs out: session ended |
+| 401 | `LOGIN_REQUIRED` | Only a new login can start a session, or the token is not a web-client access token. | Signs out: session ended |
+| 401 | none | API Gateway refused the token itself. | Signs out: sign-in expired, unless the token had expired and can still be renewed |
+| 503 | `SESSION_UNAVAILABLE` | The session could not be checked. | Keeps the session; the request failed |
+
+A business route must not answer 401 for any other reason, because the UI takes it for the end of the login. Missing permissions are 403.

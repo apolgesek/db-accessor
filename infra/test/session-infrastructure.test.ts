@@ -6,7 +6,6 @@ import { createCognitoResources } from '../lib/cognito';
 import { createDynamoDbTables } from '../lib/dynamodb-tables';
 import { createSessionLambdas } from '../lib/lambda-functions';
 import { REST_ROUTES } from '../../src/shared/rest-routes';
-import { createOperationalFailureAlarm } from '../lib/operational-alarms';
 import { DbAccessorStack } from '../lib/stack';
 
 // Skips Lambda bundling so the template synthesizes without esbuild.
@@ -90,22 +89,6 @@ describe('session infrastructure', () => {
       });
     }
   });
-
-  test('alarms on any operational failure within five minutes', () => {
-    const stack = newStack();
-    createOperationalFailureAlarm(stack, 'db-accessor-dev');
-
-    Template.fromStack(stack).hasResourceProperties('AWS::CloudWatch::Alarm', {
-      Namespace: 'db-accessor-dev',
-      MetricName: 'OperationalFailures',
-      Statistic: 'Sum',
-      Period: 300,
-      Threshold: 1,
-      EvaluationPeriods: 1,
-      ComparisonOperator: 'GreaterThanOrEqualToThreshold',
-      TreatMissingData: 'notBreaching',
-    });
-  });
 });
 
 describe('session enforcement infrastructure', () => {
@@ -154,6 +137,40 @@ describe('session enforcement infrastructure', () => {
       });
     },
   );
+
+  test('gives every Lambda that reads sessions time to report a table that does not answer', () => {
+    const readers = Object.values(template.findResources('AWS::Lambda::Function')).filter(
+      ({ Properties }) => Properties.Environment?.Variables?.SESSIONS_TABLE_NAME,
+    );
+
+    expect(readers.length).toBeGreaterThan(REST_ROUTES.length);
+    for (const { Properties } of readers) expect(Properties.Timeout).toBeGreaterThanOrEqual(10);
+  });
+
+  test('notifies the alarms topic of every alarm', () => {
+    const [topicLogicalId] = Object.keys(
+      template.findResources('AWS::SNS::Topic', {
+        Properties: { TopicName: 'db-accessor-dev-operational-alarms' },
+      }),
+    );
+
+    const alarms = Object.values(template.findResources('AWS::CloudWatch::Alarm'));
+    expect(alarms).toHaveLength(4);
+    for (const { Properties } of alarms) expect(Properties.AlarmActions).toEqual([{ Ref: topicLogicalId }]);
+  });
+
+  test('alarms on any operational failure within five minutes', () => {
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      Namespace: 'db-accessor-dev',
+      MetricName: 'OperationalFailures',
+      Statistic: 'Sum',
+      Period: 300,
+      Threshold: 1,
+      EvaluationPeriods: 1,
+      ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+      TreatMissingData: 'notBreaching',
+    });
+  });
 
   test('alarms while the notification DLQ holds any message', () => {
     const [dlqLogicalId] = Object.keys(

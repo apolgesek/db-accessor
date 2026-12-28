@@ -21,6 +21,9 @@ export interface CreateLambdaOptions {
   reservedConcurrentExecutions?: number;
 }
 
+// Leaves room to answer after a table that does not respond ran into the clients' own timeouts.
+const DEFAULT_TIMEOUT = cdk.Duration.seconds(10);
+
 export function createLambda(scope: Construct, options: CreateLambdaOptions) {
   const functionName = `${options.projectName}-${options.fnName}`;
   const entry = path.join(repoRoot, 'src', 'functions', lambdaFolderName(options.fnName), 'main.ts');
@@ -34,7 +37,7 @@ export function createLambda(scope: Construct, options: CreateLambdaOptions) {
     runtime: lambda.Runtime.NODEJS_22_X,
     architecture: lambda.Architecture.X86_64,
     environment: options.environment,
-    timeout: options.timeout,
+    timeout: options.timeout ?? DEFAULT_TIMEOUT,
     role: options.role,
     memorySize: options.memorySize,
     reservedConcurrentExecutions: options.reservedConcurrentExecutions,

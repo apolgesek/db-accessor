@@ -13,5 +13,5 @@ Deploy the GitHub/CDK access stack once from local/admin credentials:
 Deploy the app stack:
 
 ```powershell
-.\cdk-deploy-to.bat 349036690903 eu-central-1 dev DbAccessorStack --profile apolgesek-dev --require-approval never
+.\cdk-deploy-to.bat 349036690903 eu-central-1 dev db-accessor-stack --profile apolgesek-dev --require-approval never
 ```

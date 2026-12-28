@@ -10,7 +10,7 @@ import {
   SessionSnapshot,
   toSnapshot,
 } from './session-policy';
-import { createSessionStoreClient, DynamoDbSessionStore, SessionStore } from './session-store';
+import { createDynamoDbSessionStore, SessionStore } from './session-store';
 
 export type SessionDecision =
   { ok: true; snapshot: SessionSnapshot; created: boolean } | { ok: false; code: SessionRejection };
@@ -75,9 +75,7 @@ export class SessionService {
   }
 }
 
-// The session service the Lambdas use: the sessions table through a single-attempt DynamoDB client.
+// The session service the Lambdas use, on the sessions table.
 export function createSessionService(): SessionService {
-  return new SessionService(
-    new DynamoDbSessionStore(createSessionStoreClient(), process.env.SESSIONS_TABLE_NAME ?? ''),
-  );
+  return new SessionService(createDynamoDbSessionStore());
 }

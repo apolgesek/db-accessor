@@ -6,10 +6,11 @@ Work from the repository root unless noted. Backend services and application CDK
 
 - `src/functions/<snake_case>/main.ts`: Lambda entrypoints; colocated schemas and tests.
 - `src/shared/`: contracts, key helpers, authentication, path grammar, and AWS utilities.
-- Browser login sessions: `src/shared/session-policy.ts` (pure rules), `session-store.ts` (DynamoDB, single-attempt client), `session-service.ts`, `session-http.ts` (shared claims, coded errors, logs without tokens or session IDs), and `session-guard.ts` (`withSession`, the check in front of every business REST handler). `websocket_authorizer` and `websocket_connect` check the session through `session-http.ts`, and `request_status_notification_worker` checks it through the service before every send. Tests inject a clock and `src/shared/testing/in-memory-session-store.ts`.
+- Browser login sessions: `src/shared/session-policy.ts` (pure rules), `session-store.ts` (DynamoDB; reads are retried, writes never), `session-service.ts`, `session-http.ts` (shared claims, coded errors, logs without tokens or session IDs), and `session-guard.ts` (`withSession`, the check in front of every business REST handler). `websocket_authorizer` and `websocket_connect` check the session through `session-http.ts`, and `request_status_notification_worker` checks it through the service before every send. Tests inject a clock and `src/shared/testing/in-memory-session-store.ts`.
 - `infra/lib/`: `stack.ts` assembles resources; `lambda-functions.ts` wires Lambdas/env/IAM; `rest-api.ts` builds REST methods from the CDK-free route table `src/shared/rest-routes.ts` (add routes there); `dynamodb-tables.ts` and `messaging.ts` define storage/queues.
 - `infra/lib/lambda-factory.ts`: maps kebab-case function names to snake_case folders and bundles `lambdaHandler` exports.
 - `GLOSSARY.md`: domain terms (browser login session, idle deadline, qualifying activity, record-access grant, …). Use them and avoid the listed alternatives.
+- `docs/operations.md`: release order and rollback limits, alarms and what to do about them, and the session API contract shared with the UI. Update it when any of them changes; new alarms go in `infra/lib/operational-alarms.ts`.
 - `docs/adr/`: accepted architecture decisions; follow them rather than re-deciding. Feature specs and tickets live in GitHub Issues (see Agent skills); a spec does not authorize implementation on its own.
 
 ## Verification
