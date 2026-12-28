@@ -19,13 +19,7 @@ Production releases of the backend run through the "Deploy to Prod" workflow, wh
 
 ## Alarms
 
-Every alarm notifies the SNS topic `<project>-<stage>-operational-alarms`, whose ARN is the stack output `OperationalAlarmsTopicArn`. The stack creates no subscriptions, so nobody is notified until someone subscribes, once per environment:
-
-```bash
-aws sns subscribe --topic-arn <OperationalAlarmsTopicArn> --protocol email --notification-endpoint <address>
-```
-
-The recipient must confirm the subscription through the email they receive.
+The alarms notify nobody, by choice. They show their state in CloudWatch (`eu-central-1`), so look there when something seems wrong.
 
 | Alarm (after `<project>-<stage>-`) | Meaning | What to do |
 | --- | --- | --- |

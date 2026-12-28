@@ -147,18 +147,6 @@ describe('session enforcement infrastructure', () => {
     for (const { Properties } of readers) expect(Properties.Timeout).toBeGreaterThanOrEqual(10);
   });
 
-  test('notifies the alarms topic of every alarm', () => {
-    const [topicLogicalId] = Object.keys(
-      template.findResources('AWS::SNS::Topic', {
-        Properties: { TopicName: 'db-accessor-dev-operational-alarms' },
-      }),
-    );
-
-    const alarms = Object.values(template.findResources('AWS::CloudWatch::Alarm'));
-    expect(alarms).toHaveLength(4);
-    for (const { Properties } of alarms) expect(Properties.AlarmActions).toEqual([{ Ref: topicLogicalId }]);
-  });
-
   test('alarms on any operational failure within five minutes', () => {
     template.hasResourceProperties('AWS::CloudWatch::Alarm', {
       Namespace: 'db-accessor-dev',
