@@ -81,6 +81,7 @@ export interface CreateRequestStatusNotificationWorkerOptions extends LambdaFact
   messaging: MessagingResources;
   websocketApi: apigwv2.WebSocketApi;
   websocketEndpoint: string;
+  cognitoClientId: string;
 }
 
 export interface CreateSessionLambdasOptions extends LambdaFactoryDefaults {
@@ -98,6 +99,15 @@ const grantSessionActions = (fn: lambda.IFunction, sessionsTable: dynamodb.ITabl
   fn.addToRolePolicy(
     new iam.PolicyStatement({ effect: iam.Effect.ALLOW, actions, resources: [sessionsTable.tableArn] }),
   );
+
+// Lets a Lambda check sessions with the shared code, which only reads them. The web client ID it also needs comes
+// with the Lambda's own environment.
+function allowSessionCheck(fn: lambda.Function, projectName: string, sessionsTable: dynamodb.ITable) {
+  for (const [name, value] of Object.entries(sessionEnvironment(projectName, sessionsTable))) {
+    fn.addEnvironment(name, value);
+  }
+  grantSessionActions(fn, sessionsTable, ['dynamodb:GetItem']);
+}
 
 export function createSessionLambdas(scope: Construct, options: CreateSessionLambdasOptions) {
   const environment = {
@@ -192,11 +202,13 @@ export function createApplicationLambdaFunctions(
     },
   });
   tables.websocketConnectionTable.grantWriteData(websocketConnectFn);
+  allowSessionCheck(websocketConnectFn, projectName, tables.sessionsTable);
 
   const websocketAuthorizerFn = createConfiguredLambda(scope, options, {
     fnName: 'websocket-authorizer',
     environment: sharedEnvironment,
   });
+  allowSessionCheck(websocketAuthorizerFn, projectName, tables.sessionsTable);
 
   const websocketDisconnectFn = createConfiguredLambda(scope, options, {
     fnName: 'websocket-disconnect',
@@ -526,15 +538,11 @@ export function createApplicationLambdaFunctions(
     recordSessionActivityFn,
   };
 
-  // The session guard runs inside every business route's Lambda and only reads the session.
+  // The session guard runs inside every business route's Lambda.
   for (const route of REST_ROUTES) {
     if (route.policy !== 'session') continue;
 
-    const fn = lambdas[REST_LAMBDA_KEYS[route.functionName]];
-    for (const [name, value] of Object.entries(sessionEnvironment(projectName, tables.sessionsTable))) {
-      fn.addEnvironment(name, value);
-    }
-    grantSessionActions(fn, tables.sessionsTable, ['dynamodb:GetItem']);
+    allowSessionCheck(lambdas[REST_LAMBDA_KEYS[route.functionName]], projectName, tables.sessionsTable);
   }
 
   return lambdas;
@@ -552,12 +560,14 @@ export function createRequestStatusNotificationWorker(
       NOTIFICATIONS_TABLE_NAME: options.tables.notificationTable.tableName,
       WEBSOCKET_CONNECTIONS_TABLE_NAME: options.tables.websocketConnectionTable.tableName,
       WEBSOCKET_ENDPOINT: options.websocketEndpoint,
+      COGNITO_CLIENT_ID: options.cognitoClientId,
     },
     timeout: cdk.Duration.seconds(30),
   });
   options.messaging.requestStatusNotificationQueue.grantConsumeMessages(requestStatusNotificationWorkerFn);
   options.tables.notificationTable.grantWriteData(requestStatusNotificationWorkerFn);
   options.tables.websocketConnectionTable.grantReadWriteData(requestStatusNotificationWorkerFn);
+  allowSessionCheck(requestStatusNotificationWorkerFn, options.projectName, options.tables.sessionsTable);
   requestStatusNotificationWorkerFn.addToRolePolicy(
     new iam.PolicyStatement({
       effect: iam.Effect.ALLOW,

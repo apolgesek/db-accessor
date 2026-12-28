@@ -1,20 +1,20 @@
-import {
-  DeleteItemCommand,
-  DynamoDBClient,
-  PutItemCommand,
-  QueryCommand,
-  QueryCommandOutput,
-} from '@aws-sdk/client-dynamodb';
+import { DeleteItemCommand, DynamoDBClient, PutItemCommand, QueryCommand } from '@aws-sdk/client-dynamodb';
 import {
   ApiGatewayManagementApiClient,
   GoneException,
   PostToConnectionCommand,
 } from '@aws-sdk/client-apigatewaymanagementapi';
 import { SQSBatchResponse, SQSEvent, SQSRecord } from 'aws-lambda';
+import { errorSummary } from '../../shared/error-summary';
+import { recordOperationalFailure } from '../../shared/operational-metrics';
 import { RequestNotification } from '../../shared/request-notification';
 import { getRequestIdFromSk, RequestStatusEvent } from '../../shared/request-status-event';
+import { createSessionService, SessionService } from '../../shared/session-service';
 
-class DynamoDbNotificationStore {
+// A connection without both a session and its owner never receives notifications.
+type Connection = { connectionId: string; sessionId?: string; ownerSub?: string };
+
+export class DynamoDbNotificationStore {
   constructor(
     private readonly ddbClient: DynamoDBClient,
     private readonly notificationsTableName = process.env.NOTIFICATIONS_TABLE_NAME,
@@ -49,7 +49,7 @@ class DynamoDbNotificationStore {
     );
   }
 
-  async listConnectionIds(userId: string): Promise<string[]> {
+  async listConnections(userId: string): Promise<Connection[]> {
     if (!this.connectionsTableName) throw new Error('WEBSOCKET_CONNECTIONS_TABLE_NAME is not configured');
 
     const response = await this.ddbClient.send(
@@ -66,7 +66,11 @@ class DynamoDbNotificationStore {
       }),
     );
 
-    return readConnectionIds(response);
+    return (response.Items ?? []).flatMap((item) =>
+      item.connectionId?.S
+        ? [{ connectionId: item.connectionId.S, sessionId: item.sessionId?.S, ownerSub: item.ownerSub?.S }]
+        : [],
+    );
   }
 
   async deleteConnection(connectionId: string): Promise<void> {
@@ -83,7 +87,16 @@ class DynamoDbNotificationStore {
   }
 }
 
-class WebSocketNotifier {
+// Single attempt: an SDK retry would send again without a fresh session check. SQS retries the record instead.
+export function createWebSocketClient(): ApiGatewayManagementApiClient {
+  return new ApiGatewayManagementApiClient({
+    region: process.env.AWS_REGION,
+    endpoint: process.env.WEBSOCKET_ENDPOINT,
+    maxAttempts: 1,
+  });
+}
+
+export class WebSocketNotifier {
   constructor(private readonly client: ApiGatewayManagementApiClient) {}
 
   async send(connectionId: string, notification: RequestNotification): Promise<void> {
@@ -101,23 +114,25 @@ class WebSocketNotifier {
   }
 }
 
-class LambdaHandler {
+// Stores a status notification for its user and sends it to those of the user's connections whose browser login
+// session is active.
+export class LambdaHandler {
   constructor(
     private readonly store: DynamoDbNotificationStore,
     private readonly websocketNotifier: WebSocketNotifier,
+    private readonly sessionService: Pick<SessionService, 'admit'>,
   ) {}
 
   async handle(event: SQSEvent): Promise<SQSBatchResponse> {
     const batchItemFailures: SQSBatchResponse['batchItemFailures'] = [];
 
     for (const record of event.Records) {
+      const startedAt = Date.now();
       try {
         await this.processRecord(record);
       } catch (error) {
-        console.warn('Failed to process request status notification event', {
-          messageId: record.messageId,
-          error: error instanceof Error ? error.message : String(error),
-        });
+        log('notify', 'failed', record.messageId, startedAt, errorSummary(error));
+        recordOperationalFailure('notify');
         batchItemFailures.push({ itemIdentifier: record.messageId });
       }
     }
@@ -150,8 +165,40 @@ class LambdaHandler {
 
     await this.store.save(notification);
 
-    const connectionIds = await this.store.listConnectionIds(event.request.userId);
-    await Promise.all(connectionIds.map((connectionId) => this.sendToConnection(connectionId, notification)));
+    const connections = await this.store.listConnections(event.request.userId);
+    // Every destination finishes before a failed one fails the record, which SQS then retries as a whole.
+    const deliveries = await Promise.allSettled(
+      connections.map((connection) => this.deliver(connection, notification, record.messageId)),
+    );
+    const failed = deliveries.find((delivery) => delivery.status === 'rejected');
+    if (failed) throw failed.reason;
+  }
+
+  private async deliver(connection: Connection, notification: RequestNotification, messageId: string): Promise<void> {
+    const startedAt = Date.now();
+    try {
+      const reason = await this.rejectionFor(connection, notification.userId);
+      if (reason) {
+        log('deliver', 'skipped', messageId, startedAt, { reason });
+        return;
+      }
+
+      await this.sendToConnection(connection.connectionId, notification);
+    } catch (error) {
+      log('deliver', 'failed', messageId, startedAt, errorSummary(error));
+      throw error;
+    }
+  }
+
+  // Why the connection may not receive notifications right now, or undefined when its session is active.
+  private async rejectionFor({ sessionId, ownerSub }: Connection, userId: string): Promise<string | undefined> {
+    if (!sessionId || !ownerSub) return 'CONNECTION_WITHOUT_SESSION';
+
+    const clientId = process.env.COGNITO_CLIENT_ID;
+    if (!clientId) throw new Error('COGNITO_CLIENT_ID is not configured');
+
+    const decision = await this.sessionService.admit({ sessionId, ownerSub, clientId, userId });
+    return decision.ok ? undefined : decision.code;
   }
 
   private async sendToConnection(connectionId: string, notification: RequestNotification): Promise<void> {
@@ -182,21 +229,22 @@ function parseRequestStatusEvent(body: string): RequestStatusEvent {
   return parsed;
 }
 
-function readConnectionIds(response: QueryCommandOutput): string[] {
-  return (
-    response.Items?.map((item) => item.connectionId?.S).filter((connectionId): connectionId is string =>
-      Boolean(connectionId),
-    ) ?? []
-  );
+// `notify` covers one SQS record, `deliver` one of its destinations. Carries no session IDs and nothing of the
+// notification.
+function log(
+  operation: 'notify' | 'deliver',
+  outcome: 'skipped' | 'failed',
+  messageId: string,
+  startedAt: number,
+  details: { reason: string; stack?: string[] },
+): void {
+  const write = outcome === 'failed' ? console.warn : console.info;
+  write(JSON.stringify({ operation, outcome, messageId, latencyMs: Date.now() - startedAt, ...details }));
 }
 
 const handlerInstance = new LambdaHandler(
   new DynamoDbNotificationStore(new DynamoDBClient({ region: process.env.AWS_REGION })),
-  new WebSocketNotifier(
-    new ApiGatewayManagementApiClient({
-      region: process.env.AWS_REGION,
-      endpoint: process.env.WEBSOCKET_ENDPOINT,
-    }),
-  ),
+  new WebSocketNotifier(createWebSocketClient()),
+  createSessionService(),
 );
 export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);

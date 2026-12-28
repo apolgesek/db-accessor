@@ -2,7 +2,7 @@ import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { recordOperationalFailure } from './operational-metrics';
 import { APIResponse } from './response';
 import { SessionClaims, SessionRejection } from './session-policy';
-import { SessionDecision } from './session-service';
+import { SessionDecision, SessionService } from './session-service';
 import { SessionUnavailableError } from './session-store';
 import { toAppUsername } from './username';
 
@@ -19,6 +19,13 @@ export type SessionOperation = 'establish' | 'observe' | 'recordActivity' | 'inv
 
 type SessionLog = (outcome: string, reason?: string) => void;
 
+// The validated token's claims, however the caller's API Gateway authorizer passes them.
+export type SessionRequest = { claims: Record<string, unknown>; requestId?: string };
+
+export function restSessionRequest(event: APIGatewayProxyEvent): SessionRequest {
+  return { claims: event.requestContext?.authorizer?.claims ?? {}, requestId: event.requestContext?.requestId };
+}
+
 // Session routes answered with the service's decision: a snapshot, or a coded rejection.
 export async function handleSessionOperation(
   operation: Exclude<SessionOperation, 'invalidate' | 'admit'>,
@@ -26,7 +33,7 @@ export async function handleSessionOperation(
   decide: (claims: SessionClaims) => Promise<SessionDecision>,
   options: { logSuccess: boolean },
 ): Promise<APIGatewayProxyResult> {
-  return withSessionClaims(operation, event, async (claims, log) => {
+  return withSessionClaims(operation, restSessionRequest(event), async (claims, log) => {
     const decision = await decide(claims);
     if (!decision.ok) {
       log('rejected', decision.code);
@@ -43,32 +50,34 @@ export async function handleSessionInvalidation(
   event: APIGatewayProxyEvent,
   invalidate: (claims: SessionClaims) => Promise<void>,
 ): Promise<APIGatewayProxyResult> {
-  return withSessionClaims('invalidate', event, async (claims, log) => {
+  return withSessionClaims('invalidate', restSessionRequest(event), async (claims, log) => {
     await invalidate(claims);
     log('invalidated');
     return APIResponse.success(204, undefined, NO_STORE);
   });
 }
 
-// Business routes: the response that refuses the request, or undefined when its session admits it.
-export async function refuseUnlessAdmitted(
-  event: APIGatewayProxyEvent,
-  admit: (claims: SessionClaims) => Promise<SessionDecision>,
-): Promise<APIGatewayProxyResult | undefined> {
-  return withSessionClaims('admit', event, async (claims, log) => {
-    const decision = await admit(claims);
-    if (decision.ok) return undefined;
+// Business routes and WebSocket connections: the identity whose active session admits the request, or the response
+// that refuses it.
+export async function admitRequest(
+  request: SessionRequest,
+  sessionService: Pick<SessionService, 'admit'>,
+): Promise<{ claims: SessionClaims } | { refusal: APIGatewayProxyResult }> {
+  const result = await withSessionClaims('admit', request, async (claims, log) => {
+    const decision = await sessionService.admit(claims);
+    if (decision.ok) return { claims };
 
     log('rejected', decision.code);
     return rejectionResponse(decision.code);
   });
+  return 'claims' in result ? result : { refusal: result };
 }
 
-// Shared by the session route handlers and the guard: claims, structured log, and store failures. Logs carry no
-// tokens or session IDs.
-async function withSessionClaims<T extends APIGatewayProxyResult | undefined>(
+// Shared by the session route handlers and every admission: claims, structured log, and store failures. Logs carry
+// no tokens or session IDs.
+async function withSessionClaims<T>(
   operation: SessionOperation,
-  event: APIGatewayProxyEvent,
+  request: SessionRequest,
   respond: (claims: SessionClaims, log: SessionLog) => Promise<T>,
 ): Promise<T | APIGatewayProxyResult> {
   const startedAt = Date.now();
@@ -78,12 +87,12 @@ async function withSessionClaims<T extends APIGatewayProxyResult | undefined>(
         operation,
         outcome,
         reason,
-        requestId: event.requestContext?.requestId,
+        requestId: request.requestId,
         latencyMs: Date.now() - startedAt,
       }),
     );
 
-  const claims = sessionClaimsFrom(event, process.env.COGNITO_CLIENT_ID ?? '');
+  const claims = sessionClaimsFrom(request.claims, process.env.COGNITO_CLIENT_ID ?? '');
   if (!claims) {
     log('rejected', 'LOGIN_REQUIRED');
     return rejectionResponse('LOGIN_REQUIRED');
@@ -102,8 +111,7 @@ async function withSessionClaims<T extends APIGatewayProxyResult | undefined>(
 
 // Session identity from a validated web-client access token, or undefined when the token lacks it.
 // There is no fallback identity from username, auth_time, or iat.
-function sessionClaimsFrom(event: APIGatewayProxyEvent, webClientId: string): SessionClaims | undefined {
-  const claims = event.requestContext?.authorizer?.claims ?? {};
+function sessionClaimsFrom(claims: Record<string, unknown>, webClientId: string): SessionClaims | undefined {
   const { token_use: tokenUse, client_id: clientId, sub, origin_jti: sessionId, username } = claims;
   if (
     !webClientId ||

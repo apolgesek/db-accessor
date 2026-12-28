@@ -1,6 +1,7 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
+import { errorSummary } from './error-summary';
 import { APIResponse } from './response';
-import { NO_STORE, refuseUnlessAdmitted } from './session-http';
+import { admitRequest, NO_STORE, restSessionRequest } from './session-http';
 import { createSessionService, SessionService } from './session-service';
 
 type RestHandler = (event: APIGatewayProxyEvent) => Promise<APIGatewayProxyResult>;
@@ -16,8 +17,8 @@ export function withSession(
   const guarded: RestHandler = async (event) => {
     const startedAt = Date.now();
     try {
-      const refusal = await refuseUnlessAdmitted(event, (claims) => sessionService.admit(claims));
-      if (refusal) return refusal;
+      const admission = await admitRequest(restSessionRequest(event), sessionService);
+      if ('refusal' in admission) return admission.refusal;
 
       const response = await handler(event);
       return { ...response, headers: { ...response.headers, ...NO_STORE.headers } };
@@ -33,17 +34,14 @@ export function isSessionGuarded(handler: unknown): boolean {
   return typeof handler === 'function' && SESSION_GUARDED in handler;
 }
 
-// The message is left out: it can quote record keys or form data, as JSON.parse errors do.
 function logException(event: APIGatewayProxyEvent, err: unknown, startedAt: number): void {
-  const stack = err instanceof Error ? (err.stack ?? '') : '';
   console.error(
     JSON.stringify({
       operation: 'guardedRequest',
       outcome: 'failed',
-      reason: err instanceof Error ? err.name : typeof err,
       requestId: event.requestContext?.requestId,
       latencyMs: Date.now() - startedAt,
-      stack: stack.split('\n').filter((line) => /^\s+at /.test(line)),
+      ...errorSummary(err),
     }),
   );
 }

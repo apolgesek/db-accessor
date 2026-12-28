@@ -2,6 +2,7 @@ import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { APIResponse } from './response';
 import { withSession } from './session-guard';
 import { SessionService } from './session-service';
+import { captureLogs } from './testing/captured-logs';
 import { InMemorySessionStore } from './testing/in-memory-session-store';
 import { createSessionEvent, sessionClaims } from './testing/session-events';
 import { activeSessionRecord } from './testing/session-records';
@@ -18,10 +19,7 @@ describe('session guard', () => {
     process.env.COGNITO_CLIENT_ID = 'web-client';
     process.env.USERNAME_PREFIX = 'external-idp_';
     process.env.METRICS_NAMESPACE = 'db-accessor-test';
-    const spies = (['log', 'info', 'warn', 'error'] as const).map((level) =>
-      jest.spyOn(console, level).mockImplementation(),
-    );
-    logged = () => spies.flatMap((spy) => spy.mock.calls.flat().map(String)).join('\n');
+    logged = captureLogs();
     store = new InMemorySessionStore();
     business = jest.fn();
     guarded = withSession(business, new SessionService(store, () => NOW));
