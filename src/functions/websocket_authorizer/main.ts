@@ -4,34 +4,44 @@ import {
   APIGatewayRequestAuthorizerEventV2,
 } from 'aws-lambda';
 import { CognitoJwtVerifier } from 'aws-jwt-verify';
-import { toAppUsername } from '../../shared/username';
+import { JwtParseError } from 'aws-jwt-verify/error';
 import { getGroups } from '../../shared/auth';
+import { refuseUnlessAdmitted } from '../../shared/session-http';
+import { createSessionService, SessionService } from '../../shared/session-service';
+import { toAppUsername } from '../../shared/username';
 
 type AuthorizerEvent = APIGatewayRequestAuthorizerEvent | APIGatewayRequestAuthorizerEventV2;
 
-type CognitoClaims = {
-  sub?: string;
-  username?: string;
-  ['cognito:username']?: string;
-  ['cognito:groups']?: string[];
-};
+const createVerifier = () =>
+  CognitoJwtVerifier.create({
+    userPoolId: getRequiredEnv('COGNITO_USER_POOL_ID'),
+    tokenUse: 'access',
+    clientId: getRequiredEnv('COGNITO_CLIENT_ID'),
+  });
 
-let verifier: ReturnType<typeof CognitoJwtVerifier.create> | undefined;
+let verifier: ReturnType<typeof createVerifier> | undefined;
 
-class LambdaHandler {
+// Lets a notification connection open only for the access token of an active browser login session. Never extends it.
+export class LambdaHandler {
+  constructor(private readonly sessionService: Pick<SessionService, 'admit'>) {}
+
   async handle(event: AuthorizerEvent): Promise<APIGatewayAuthorizerResult> {
     const methodArn = 'methodArn' in event ? event.methodArn : event.routeArn;
+    const requestId = event.requestContext?.requestId;
 
     try {
       const token = getBearerToken(event);
       if (!token) return createPolicy('anonymous', 'Deny', methodArn);
 
       const claims = await getVerifier().verify(token);
-      const usernameClaim = claims.username ?? claims['cognito:username'];
-      if (!usernameClaim) throw new Error('JWT missing username');
-      if (!claims.sub) throw new Error('JWT missing sub');
+      if (!claims.username) throw new Error('JWT missing username');
 
-      const username = toAppUsername(usernameClaim);
+      const refusal = await refuseUnlessAdmitted({ claims, requestId }, (sessionClaims) =>
+        this.sessionService.admit(sessionClaims),
+      );
+      if (refusal) return createPolicy('anonymous', 'Deny', methodArn);
+
+      const username = toAppUsername(claims.username);
 
       return {
         ...createPolicy(username, 'Allow', methodArn),
@@ -39,10 +49,14 @@ class LambdaHandler {
           username,
           sub: claims.sub,
           groups: getGroups(claims).join(','),
+          // Under their claim names, so that connect can repeat the session check on them.
+          token_use: claims.token_use,
+          client_id: claims.client_id,
+          origin_jti: claims.origin_jti,
         },
       };
     } catch (error) {
-      console.warn('WebSocket authorization failed', error);
+      logFailure(error, requestId);
       return createPolicy('anonymous', 'Deny', methodArn);
     }
   }
@@ -58,13 +72,14 @@ function getBearerToken(event: AuthorizerEvent): string {
 }
 
 function getVerifier() {
-  verifier ??= CognitoJwtVerifier.create({
-    userPoolId: getRequiredEnv('COGNITO_USER_POOL_ID'),
-    tokenUse: null,
-    clientId: getRequiredEnv('COGNITO_CLIENT_ID'),
-  });
+  verifier ??= createVerifier();
+  return verifier;
+}
 
-  return verifier as { verify: (token: string) => Promise<CognitoClaims> };
+// A parse error's message is left out: it can quote the decoded token.
+function logFailure(error: unknown, requestId: string | undefined): void {
+  const reason = error instanceof JwtParseError ? 'JWT unreadable' : error instanceof Error ? error.message : 'unknown';
+  console.warn(JSON.stringify({ operation: 'authorizeConnection', outcome: 'failed', reason, requestId }));
 }
 
 function createPolicy(principalId: string, effect: 'Allow' | 'Deny', resource: string): APIGatewayAuthorizerResult {
@@ -95,5 +110,5 @@ function getRequiredEnv(name: string): string {
   return value;
 }
 
-const handlerInstance = new LambdaHandler();
+const handlerInstance = new LambdaHandler(createSessionService());
 export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);

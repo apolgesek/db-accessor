@@ -108,7 +108,7 @@ describe('session infrastructure', () => {
   });
 });
 
-describe('session guard infrastructure', () => {
+describe('session enforcement infrastructure', () => {
   let template: Template;
   let tableLogicalId: string;
 
@@ -140,6 +140,39 @@ describe('session guard infrastructure', () => {
       });
     },
   );
+
+  test.each(['websocket-authorizer', 'websocket-connect', 'request-status-notification-worker'])(
+    'lets %s read sessions, and nothing more, and report store failures',
+    (functionName) => {
+      const deployedName = `db-accessor-dev-${functionName}`;
+
+      expect(sessionTableActions(template, tableLogicalId, deployedName)).toEqual(['dynamodb:GetItem']);
+      expect(lambdaProperties(template, deployedName).Environment.Variables).toMatchObject({
+        SESSIONS_TABLE_NAME: { Ref: tableLogicalId },
+        METRICS_NAMESPACE: 'db-accessor-dev',
+        COGNITO_CLIENT_ID: { Ref: expect.any(String) },
+      });
+    },
+  );
+
+  test('alarms while the notification DLQ holds any message', () => {
+    const [dlqLogicalId] = Object.keys(
+      template.findResources('AWS::SQS::Queue', {
+        Properties: { QueueName: 'db-accessor-dev-request-status-notification-dlq' },
+      }),
+    );
+
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      AlarmName: 'db-accessor-dev-request-status-notification-dlq-visible',
+      Namespace: 'AWS/SQS',
+      MetricName: 'ApproximateNumberOfMessagesVisible',
+      Dimensions: [{ Name: 'QueueName', Value: { 'Fn::GetAtt': [dlqLogicalId, 'QueueName'] } }],
+      Statistic: 'Maximum',
+      Threshold: 1,
+      EvaluationPeriods: 1,
+      ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+    });
+  });
 });
 
 describe('Cognito web client', () => {

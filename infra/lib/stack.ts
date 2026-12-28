@@ -10,7 +10,7 @@ import {
   createRequestStatusNotificationWorker,
 } from './lambda-functions';
 import { createMessagingResources } from './messaging';
-import { createOperationalFailureAlarm } from './operational-alarms';
+import { createNotificationDlqAlarm, createOperationalFailureAlarm } from './operational-alarms';
 import { createRequestStatusEmailResources } from './emails';
 import { createRestApi } from './rest-api';
 import { importIssueTrackingSecret } from './secrets';
@@ -79,6 +79,7 @@ export class DbAccessorStack extends cdk.Stack {
     });
 
     createOperationalFailureAlarm(this, projectName);
+    createNotificationDlqAlarm(this, projectName, messaging.requestStatusNotificationDlq);
 
     const websocket = createWebSocketApi(this, {
       projectName,
@@ -99,6 +100,7 @@ export class DbAccessorStack extends cdk.Stack {
         messaging,
         websocketApi: websocket.websocketApi,
         websocketEndpoint: websocket.websocketEndpoint,
+        cognitoClientId: cognitoResources.userPoolClient.userPoolClientId,
       }),
     };
 

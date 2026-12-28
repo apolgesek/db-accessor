@@ -9,6 +9,7 @@ export interface MessagingResources {
   requestStatusTopic: sns.Topic;
   requestStatusEmailQueue: sqs.Queue;
   requestStatusNotificationQueue: sqs.Queue;
+  requestStatusNotificationDlq: sqs.Queue;
   piiScanQueue: sqs.Queue;
   piiScanDlq: sqs.Queue;
 }
@@ -93,6 +94,7 @@ export function createMessagingResources(scope: Construct, projectName: string):
     requestStatusTopic,
     requestStatusEmailQueue,
     requestStatusNotificationQueue,
+    requestStatusNotificationDlq,
     piiScanQueue,
     piiScanDlq,
   };
