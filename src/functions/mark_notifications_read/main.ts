@@ -3,6 +3,7 @@ import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { RequestNotification } from '../../shared/request-notification';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import { toAppUsername } from '../../shared/username';
 
 const MAX_NOTIFICATION_IDS = 50;
@@ -162,4 +163,4 @@ function getNotificationHistoryBoundary(): string {
 }
 
 const handlerInstance = new LambdaHandler(new DynamoDBClient({ region: process.env.AWS_REGION }));
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));

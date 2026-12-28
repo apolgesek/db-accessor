@@ -6,7 +6,7 @@ Work from the repository root unless noted. Backend services and application CDK
 
 - `src/functions/<snake_case>/main.ts`: Lambda entrypoints; colocated schemas and tests.
 - `src/shared/`: contracts, key helpers, authentication, path grammar, and AWS utilities.
-- Browser login sessions: `src/shared/session-policy.ts` (pure rules), `session-store.ts` (DynamoDB, single-attempt client), `session-service.ts`, and `session-http.ts` (shared session-route handling, coded errors, logs without tokens or session IDs). Tests inject a clock and `src/shared/testing/in-memory-session-store.ts`.
+- Browser login sessions: `src/shared/session-policy.ts` (pure rules), `session-store.ts` (DynamoDB, single-attempt client), `session-service.ts`, `session-http.ts` (shared claims, coded errors, logs without tokens or session IDs), and `session-guard.ts` (`withSession`, the check in front of every business REST handler). Tests inject a clock and `src/shared/testing/in-memory-session-store.ts`.
 - `infra/lib/`: `stack.ts` assembles resources; `lambda-functions.ts` wires Lambdas/env/IAM; `rest-api.ts` builds REST methods from the CDK-free route table `src/shared/rest-routes.ts` (add routes there); `dynamodb-tables.ts` and `messaging.ts` define storage/queues.
 - `infra/lib/lambda-factory.ts`: maps kebab-case function names to snake_case folders and bundles `lambdaHandler` exports.
 - `GLOSSARY.md`: domain terms (browser login session, idle deadline, qualifying activity, record-access grant, …). Use them and avoid the listed alternatives.
@@ -31,6 +31,7 @@ Root and `infra/` have separate npm packages/lockfiles. Install dependencies wit
 ## Code conventions
 
 - Use `LambdaHandler`, constructor injection, and `export const lambdaHandler = handlerInstance.handle.bind(handlerInstance)`.
+- Business REST handlers (route policy `session`) export `withSession(handlerInstance.handle.bind(handlerInstance))` instead. `rest-routes.test.ts` fails for an unwrapped one, and `lambda-functions.ts` gives each its sessions-table read access and environment from the route table. The guard answers an uncaught exception with a generic 500 and logs its name and stack frames, not its message, which can quote record keys or form data.
 - HTTP handlers use colocated Joi `request-schema.ts` and shared `APIResponse.success/error`; validation failures return `400, 'Invalid request'`. Internal Lambda/SQS handlers follow their event contracts.
 - Admin handlers enforce shared `isAdmin` even with API authorization. Use shared `toAppUsername`; `USERNAME_PREFIX` must be defined (empty is valid).
 - Use `interface` for implemented behavior contracts and `type` for DTOs/value objects. Keep LF line endings and existing formatting.

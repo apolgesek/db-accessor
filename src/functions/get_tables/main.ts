@@ -1,6 +1,7 @@
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { getStsSession } from '../../shared/get-sts-session';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import {
   DynamoDBClient,
   ListTablesCommand,
@@ -54,4 +55,4 @@ class LambdaHandler {
 }
 
 const handlerInstance = new LambdaHandler();
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));

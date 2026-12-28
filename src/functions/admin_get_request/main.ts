@@ -1,6 +1,7 @@
 import { AttributeValue, DynamoDBClient, QueryCommand } from '@aws-sdk/client-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { monthsBetween } from './months-between.util';
 import { requestSchema } from './request-schema';
@@ -104,4 +105,4 @@ class LambdaHandler {
 }
 
 const handlerInstance = new LambdaHandler(new DynamoDBClient({ region: process.env.AWS_REGION }));
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));

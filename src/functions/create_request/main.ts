@@ -2,6 +2,7 @@ import { AttributeValue, DynamoDBClient, GetItemCommand, PutItemCommand } from '
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { getStsSession } from '../../shared/get-sts-session';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import { requestSchema } from './request-schema';
 import { EntityRequest } from '../../shared/entity-request';
 import { getTimeBucket } from '../../shared/time.util';
@@ -108,4 +109,4 @@ class LambdaHandler {
 }
 
 const handlerInstance = new LambdaHandler(new DynamoDBClient({ region: process.env.AWS_REGION }));
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));

@@ -4,6 +4,7 @@ import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { isAdmin } from '../../shared/auth';
 import { CONFIGURED_TABLE_SK, getConfiguredTablePk } from '../../shared/configured-table';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import { PII_SUGGESTION_STATE_SK, getPiiSuggestionPk } from '../../shared/pii-scan';
 import { requestSchema } from './request-schema';
 
@@ -65,4 +66,4 @@ class LambdaHandler {
 }
 
 const handlerInstance = new LambdaHandler(new DynamoDBClient({ region: process.env.AWS_REGION }));
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));

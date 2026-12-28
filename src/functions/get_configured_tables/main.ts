@@ -8,6 +8,7 @@ import {
   getConfiguredTableAccountRegionPk,
 } from '../../shared/configured-table';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import { requestSchema } from './request-schema';
 
 class LambdaHandler {
@@ -73,4 +74,4 @@ class LambdaHandler {
 }
 
 const handlerInstance = new LambdaHandler(new DynamoDBClient({ region: process.env.AWS_REGION }));
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));

@@ -12,11 +12,13 @@ import * as cloudwatch from 'aws-cdk-lib/aws-cloudwatch';
 import * as logs from 'aws-cdk-lib/aws-logs';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
+import { REST_ROUTES } from '../../src/shared/rest-routes';
 import { DynamoDbTables } from './dynamodb-tables';
 import { CreateLambdaOptions, createLambda } from './lambda-factory';
 import { MessagingResources } from './messaging';
 import { createRequestStatusEmailPolicyStatement } from './request-status-email-policy';
 import { createRequesterEmailPolicyStatement } from './requester-email-policy';
+import { REST_LAMBDA_KEYS } from './rest-api';
 
 export interface LambdaFactoryDefaults {
   projectName: string;
@@ -86,31 +88,37 @@ export interface CreateSessionLambdasOptions extends LambdaFactoryDefaults {
   sessionsTable: dynamodb.ITable;
 }
 
+// What the shared session code needs besides the shared environment.
+const sessionEnvironment = (projectName: string, sessionsTable: dynamodb.ITable) => ({
+  SESSIONS_TABLE_NAME: sessionsTable.tableName,
+  METRICS_NAMESPACE: projectName,
+});
+
+const grantSessionActions = (fn: lambda.IFunction, sessionsTable: dynamodb.ITable, actions: string[]) =>
+  fn.addToRolePolicy(
+    new iam.PolicyStatement({ effect: iam.Effect.ALLOW, actions, resources: [sessionsTable.tableArn] }),
+  );
+
 export function createSessionLambdas(scope: Construct, options: CreateSessionLambdasOptions) {
   const environment = {
     ...options.sharedEnvironment,
-    SESSIONS_TABLE_NAME: options.sessionsTable.tableName,
-    METRICS_NAMESPACE: options.projectName,
+    ...sessionEnvironment(options.projectName, options.sessionsTable),
   };
-  const grantSessionTable = (fn: lambda.IFunction, actions: string[]) =>
-    fn.addToRolePolicy(
-      new iam.PolicyStatement({ effect: iam.Effect.ALLOW, actions, resources: [options.sessionsTable.tableArn] }),
-    );
 
   const createSessionFn = createConfiguredLambda(scope, options, { fnName: 'create-session', environment });
-  grantSessionTable(createSessionFn, ['dynamodb:PutItem', 'dynamodb:GetItem']);
+  grantSessionActions(createSessionFn, options.sessionsTable, ['dynamodb:PutItem', 'dynamodb:GetItem']);
 
   const getSessionFn = createConfiguredLambda(scope, options, { fnName: 'get-session', environment });
-  grantSessionTable(getSessionFn, ['dynamodb:GetItem']);
+  grantSessionActions(getSessionFn, options.sessionsTable, ['dynamodb:GetItem']);
 
   const deleteSessionFn = createConfiguredLambda(scope, options, { fnName: 'delete-session', environment });
-  grantSessionTable(deleteSessionFn, ['dynamodb:UpdateItem']);
+  grantSessionActions(deleteSessionFn, options.sessionsTable, ['dynamodb:UpdateItem']);
 
   const recordSessionActivityFn = createConfiguredLambda(scope, options, {
     fnName: 'record-session-activity',
     environment,
   });
-  grantSessionTable(recordSessionActivityFn, ['dynamodb:UpdateItem', 'dynamodb:GetItem']);
+  grantSessionActions(recordSessionActivityFn, options.sessionsTable, ['dynamodb:UpdateItem', 'dynamodb:GetItem']);
 
   return { createSessionFn, getSessionFn, deleteSessionFn, recordSessionActivityFn };
 }
@@ -485,7 +493,7 @@ export function createApplicationLambdaFunctions(
     sessionsTable: tables.sessionsTable,
   });
 
-  return {
+  const lambdas = {
     piiDetectorFn,
     piiScanDispatcherFn,
     piiScanWorkerFn,
@@ -517,6 +525,19 @@ export function createApplicationLambdaFunctions(
     deleteSessionFn,
     recordSessionActivityFn,
   };
+
+  // The session guard runs inside every business route's Lambda and only reads the session.
+  for (const route of REST_ROUTES) {
+    if (route.policy !== 'session') continue;
+
+    const fn = lambdas[REST_LAMBDA_KEYS[route.functionName]];
+    for (const [name, value] of Object.entries(sessionEnvironment(projectName, tables.sessionsTable))) {
+      fn.addEnvironment(name, value);
+    }
+    grantSessionActions(fn, tables.sessionsTable, ['dynamodb:GetItem']);
+  }
+
+  return lambdas;
 }
 
 export function createRequestStatusNotificationWorker(

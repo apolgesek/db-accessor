@@ -1,6 +1,7 @@
 import { AttributeValue, DynamoDBClient, GetItemCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { APIResponse } from '../../shared/response';
+import { withSession } from '../../shared/session-guard';
 import { requestSchema } from './request-schema';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { EntityRequest } from '../../shared/entity-request';
@@ -112,4 +113,4 @@ const handlerInstance = new LambdaHandler(
   new DynamoDBClient({ region: process.env.AWS_REGION }),
   new SnsRequestStatusEventPublisher(new SNSClient({ region: process.env.AWS_REGION })),
 );
-export const lambdaHandler = handlerInstance.handle.bind(handlerInstance);
+export const lambdaHandler = withSession(handlerInstance.handle.bind(handlerInstance));
