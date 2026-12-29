@@ -1,6 +1,6 @@
 import { AttributeValue, DynamoDBClient, GetItemCommand, PutItemCommand } from '@aws-sdk/client-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
-import { loadActiveRulesets } from '../../shared/active-rulesets';
+import { loadActiveRulesets, rulesetRequired } from '../../shared/active-rulesets';
 import { getStsSession } from '../../shared/get-sts-session';
 import { APIResponse } from '../../shared/response';
 import { resolveCoverage } from '../../shared/ruleset';
@@ -50,7 +50,7 @@ class LambdaHandler {
     });
 
     if (!coverage.covered) {
-      return APIResponse.error(403, 'No ruleset covers this record', { code: 'RULESET_REQUIRED' });
+      return rulesetRequired();
     }
 
     const creds = await getStsSession(result.value.accountId, result.value.region);

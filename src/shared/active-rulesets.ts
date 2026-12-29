@@ -1,5 +1,7 @@
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
+import { APIGatewayProxyResult } from 'aws-lambda';
+import { APIResponse } from './response';
 import { ACTIVE_RULESET_SK, ActiveRulesetSnapshot, getRulesetSnapshotPk } from './ruleset';
 
 // Undefined when the table never had a ruleset. A failed read throws, so that it is never taken for missing rules.
@@ -19,4 +21,9 @@ export async function loadActiveRulesets(
   );
 
   return (response.Item as ActiveRulesetSnapshot | undefined)?.activeRulesets;
+}
+
+// The answer for a record that is not covered.
+export function rulesetRequired(): APIGatewayProxyResult {
+  return APIResponse.error(403, 'No ruleset covers this record', { code: 'RULESET_REQUIRED' });
 }

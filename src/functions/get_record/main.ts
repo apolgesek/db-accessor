@@ -8,7 +8,7 @@ import {
 import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
-import { loadActiveRulesets } from '../../shared/active-rulesets';
+import { loadActiveRulesets, rulesetRequired } from '../../shared/active-rulesets';
 import { EntityRequest } from '../../shared/entity-request';
 import { getStsSession } from '../../shared/get-sts-session';
 import { grantPolicy } from '../../shared/grant-policy';
@@ -78,7 +78,7 @@ class LambdaHandler {
     const coverage = resolveCoverage(await loadActiveRulesets(this.ddbClient, item), item);
 
     if (!coverage.covered) {
-      return APIResponse.error(403, 'No ruleset covers this record', { code: 'RULESET_REQUIRED' });
+      return rulesetRequired();
     }
 
     const unredactPaths = item.unredactRequests?.flatMap((r) => r.paths) ?? [];
