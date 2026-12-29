@@ -3,6 +3,7 @@ import { STSClient } from '@aws-sdk/client-sts';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { marshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
+import { ActiveRulesetScope } from '../../shared/ruleset';
 import { createSessionEvent, sessionClaims } from '../../shared/testing/session-events';
 import { sessionItem } from '../../shared/testing/session-records';
 
@@ -19,6 +20,7 @@ describe('GET /record/{id} behind the session guard', () => {
     process.env.SESSIONS_TABLE_NAME = 'sessions';
     process.env.GRANTS_TABLE_NAME = 'grants';
     process.env.AUDIT_LOGS_TABLE_NAME = 'audit';
+    process.env.RULESET_TABLE_NAME = 'rulesets';
     // The guard's session store reads its table name when the handler module loads.
     ({ lambdaHandler } = jest.requireActual('./main'));
   });
@@ -30,16 +32,19 @@ describe('GET /record/{id} behind the session guard', () => {
     answers = {
       'GetItemCommand sessions': { Item: sessionItem() },
       'GetItemCommand grants': { Item: grantApprovedAgo(HOUR_MS / 2) },
+      'GetCommand rulesets': activeScopes({ targetPk: 'order-1', ruleset: [] }),
       'DescribeTableCommand orders': { Table: { KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }] } },
       'GetItemCommand orders': { Item: marshall({ id: 'order-1', total: 12 }) },
       'PutItemCommand audit': {},
     };
-    jest.spyOn(DynamoDBClient.prototype, 'send').mockImplementation(async (command: object) => {
+    const answer = async (command: object) => {
       const call = `${command.constructor.name} ${(command as { input: { TableName: string } }).input.TableName}`;
       calls.push(call);
+      if (answers[call] instanceof Error) throw answers[call];
       return answers[call];
-    });
-    jest.spyOn(DynamoDBDocumentClient.prototype, 'send').mockImplementation(async () => ({}));
+    };
+    jest.spyOn(DynamoDBClient.prototype, 'send').mockImplementation(answer);
+    jest.spyOn(DynamoDBDocumentClient.prototype, 'send').mockImplementation(answer);
     jest.spyOn(STSClient.prototype, 'send').mockImplementation(async () => ({
       Credentials: { AccessKeyId: 'fake', SecretAccessKey: 'fake', SessionToken: 'fake' },
     }));
@@ -55,12 +60,70 @@ describe('GET /record/{id} behind the session guard', () => {
       pathParameters: { id: Buffer.from('REQUEST#1#request-1').toString('base64url') },
     });
 
-  test('returns the record while both the session and the record-access grant are active', async () => {
+  test('returns a covered record while both the session and the record-access grant are active', async () => {
     const result = await openRecord();
 
     expect(result.statusCode).toBe(200);
     expect(result.headers).toMatchObject({ 'Cache-Control': 'no-store' });
-    expect(JSON.parse(result.body)).toMatchObject({ item: { id: 'order-1', total: 12 } });
+    expect(JSON.parse(result.body)).toMatchObject({ item: { id: 'order-1', total: 12 }, maskRuleset: [] });
+    expect(calls).toContain('PutItemCommand audit');
+  });
+
+  test('redacts the paths of every matching scope, whether or not another scope has rules', async () => {
+    answers['GetCommand rulesets'] = activeScopes(
+      { targetPk: 'order-1', ruleset: [{ path: 'total' }] },
+      { targetPk: '', pkOperator: 'BEGINS_WITH', ruleset: [] },
+    );
+
+    expect(JSON.parse((await openRecord()).body)).toMatchObject({
+      item: { id: 'order-1', total: '<redacted>' },
+      maskRuleset: ['total'],
+    });
+  });
+
+  test('returns an empty maskRuleset once every path is unredacted', async () => {
+    answers['GetCommand rulesets'] = activeScopes({ targetPk: 'order-1', ruleset: [{ path: 'total' }] });
+    answers['GetItemCommand grants'] = {
+      Item: grantApprovedAgo(HOUR_MS / 2, { unredactRequests: [{ paths: ['total'] }] }),
+    };
+
+    expect(JSON.parse((await openRecord()).body)).toMatchObject({
+      item: { id: 'order-1', total: 12 },
+      maskRuleset: [],
+    });
+  });
+
+  test('returns maskRuleset as an array although the record no longer exists', async () => {
+    answers['GetItemCommand orders'] = {};
+
+    const body = JSON.parse((await openRecord()).body);
+
+    expect(body.maskRuleset).toEqual([]);
+    expect(body).not.toHaveProperty('item');
+  });
+
+  test.each([
+    ['the table has no ruleset', {}],
+    ['no scope matches the record', activeScopes({ targetPk: 'order-2', ruleset: [{ path: 'total' }] })],
+  ])('refuses a record that is not covered, reading and auditing nothing, when %s', async (_, rulesets) => {
+    answers['GetCommand rulesets'] = rulesets;
+
+    const result = await openRecord();
+
+    expect(result.statusCode).toBe(403);
+    expect(JSON.parse(result.body)).toMatchObject({ code: 'RULESET_REQUIRED' });
+    expect(calls).toEqual(['GetItemCommand sessions', 'GetItemCommand grants', 'GetCommand rulesets']);
+  });
+
+  test('returns no record when the rulesets cannot be read', async () => {
+    jest.spyOn(console, 'error').mockImplementation();
+    answers['GetCommand rulesets'] = new Error('rulesets unavailable');
+
+    const result = await openRecord();
+
+    expect(result.statusCode).toBe(500);
+    expect(JSON.parse(result.body)).not.toHaveProperty('item');
+    expect(calls).not.toContain('GetItemCommand orders');
   });
 
   test('refuses an expired record-access grant although the session is active', async () => {
@@ -96,7 +159,7 @@ describe('GET /record/{id} behind the session guard', () => {
 });
 
 // A one-hour grant.
-function grantApprovedAgo(ms: number) {
+function grantApprovedAgo(ms: number, overrides: object = {}) {
   return marshall({
     pk: 'USER#user-1',
     sk: 'REQUEST#1#request-1',
@@ -109,5 +172,11 @@ function grantApprovedAgo(ms: number) {
     status: 'APPROVED',
     duration: 1,
     approvedBy: [{ role: 'ADMIN', username: 'admin-1', approvedAt: new Date(Date.now() - ms).toISOString() }],
+    ...overrides,
   });
+}
+
+// The rulesets table's answer for a snapshot with these scopes.
+function activeScopes(...scopes: Partial<ActiveRulesetScope>[]) {
+  return { Item: { activeRulesets: Object.fromEntries(scopes.map((scope, i) => [`scope-${i}`, scope])) } };
 }

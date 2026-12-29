@@ -331,6 +331,7 @@ export function createApplicationLambdaFunctions(
     fnName: 'create-request',
     environment: {
       CONFIGURED_TABLES_TABLE_NAME: tables.configuredTablesTable.tableName,
+      RULESET_TABLE_NAME: tables.rulesetTable.tableName,
       ...sharedEnvironment,
     },
   });
@@ -343,6 +344,7 @@ export function createApplicationLambdaFunctions(
   );
   tables.grantTable.grantWriteData(createRequestFn);
   tables.configuredTablesTable.grantReadData(createRequestFn);
+  tables.rulesetTable.grantReadData(createRequestFn);
 
   const createUnredactRequestFn = createConfiguredLambda(scope, options, {
     fnName: 'create-unredact-request',

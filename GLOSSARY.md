@@ -44,6 +44,14 @@ _Avoid_: Grace period, suspended session
 Permission to access records within an approved scope for its own validity period. Qualifying activity extends a browser login session, never a record-access grant.
 _Avoid_: Login permission, session extension
 
+**Ruleset scope**:
+The keys a ruleset applies to: one partition key or a prefix of it, optionally narrowed by a sort key or its prefix. An empty partition key prefix covers the whole table.
+_Avoid_: Ruleset filter, ruleset target
+
+**Covered record**:
+A record that at least one active ruleset scope matches, even one without rules. Only covered records can be requested and returned.
+_Avoid_: Configured record, protected record
+
 **Unredact request**:
 A requester's request to see named redacted paths of a record, within an active record-access grant. It never extends the grant.
 _Avoid_: Unmask request

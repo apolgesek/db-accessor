@@ -1,7 +1,9 @@
 import { AttributeValue, DynamoDBClient, GetItemCommand, PutItemCommand } from '@aws-sdk/client-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
+import { loadActiveRulesets, rulesetRequired } from '../../shared/active-rulesets';
 import { getStsSession } from '../../shared/get-sts-session';
 import { APIResponse } from '../../shared/response';
+import { resolveCoverage } from '../../shared/ruleset';
 import { withSession } from '../../shared/session-guard';
 import { requestSchema } from './request-schema';
 import { EntityRequest } from '../../shared/entity-request';
@@ -39,6 +41,16 @@ class LambdaHandler {
 
     if (!PK_NAME || (SK_NAME && !result.value.targetSk)) {
       return APIResponse.error(400, 'Invalid request');
+    }
+
+    // Refused before the record is looked up, so that the answer does not tell whether it exists.
+    const coverage = resolveCoverage(await loadActiveRulesets(this.ddbClient, result.value), {
+      targetPk: result.value.targetPk,
+      targetSk: SK_NAME ? result.value.targetSk : undefined,
+    });
+
+    if (!coverage.covered) {
+      return rulesetRequired();
     }
 
     const creds = await getStsSession(result.value.accountId, result.value.region);

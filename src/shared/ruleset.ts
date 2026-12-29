@@ -84,18 +84,14 @@ export function getRulesetPaths(ruleset: RulesetRule[] | undefined): string[] {
   return ruleset?.map((rule) => rule.path) ?? [];
 }
 
-function matchesScope(
-  scope: ActiveRulesetScope,
-  request: {
-    targetPk: string;
-    targetSk?: string;
-  },
-): boolean {
+type RecordKeys = { targetPk: string; targetSk?: string };
+
+function matchesScope(scope: ActiveRulesetScope, keys: RecordKeys): boolean {
   if (scope.pkOperator === 'BEGINS_WITH') {
-    if (!request.targetPk.startsWith(scope.targetPk)) {
+    if (!keys.targetPk.startsWith(scope.targetPk)) {
       return false;
     }
-  } else if (scope.targetPk !== request.targetPk) {
+  } else if (scope.targetPk !== keys.targetPk) {
     return false;
   }
 
@@ -103,32 +99,30 @@ function matchesScope(
     return true;
   }
 
-  if (!request.targetSk) {
+  if (!keys.targetSk) {
     return false;
   }
 
   if (scope.skOperator === 'BEGINS_WITH') {
-    return request.targetSk.startsWith(scope.targetSk);
+    return keys.targetSk.startsWith(scope.targetSk);
   }
 
-  return request.targetSk === scope.targetSk;
+  return keys.targetSk === scope.targetSk;
 }
 
-export function resolveActiveMaskRuleset(
+export type Coverage = { covered: false } | { covered: true; paths: string[] }; // unique paths of all matching scopes, may be empty
+
+// A record is covered when at least one active scope matches its keys, whether or not that scope has rules. Records
+// that are not covered must not be returned.
+export function resolveCoverage(
   activeRulesets: Record<string, ActiveRulesetScope> | undefined,
-  request: {
-    targetPk: string;
-    targetSk?: string;
-  },
-): string[] | null {
-  if (!activeRulesets) {
-    return null;
+  keys: RecordKeys,
+): Coverage {
+  const scopes = Object.values(activeRulesets ?? {}).filter((scope) => matchesScope(scope, keys));
+
+  if (scopes.length === 0) {
+    return { covered: false };
   }
 
-  const rules = Object.values(activeRulesets)
-    .filter((scope) => matchesScope(scope, request))
-    .flatMap((scope) => getRulesetPaths(scope.ruleset));
-
-  const uniqueRules = Array.from(new Set(rules));
-  return uniqueRules.length > 0 ? uniqueRules : null;
+  return { covered: true, paths: [...new Set(scopes.flatMap((scope) => getRulesetPaths(scope.ruleset)))] };
 }

@@ -13,7 +13,13 @@ export const requestSchema = Joi.object({
       }),
     )
     .required(),
-  targetPk: Joi.string().required(),
+  // An empty partition key prefix is the whole-table scope, which cannot be narrowed by a sort key.
+  targetPk: Joi.string()
+    .required()
+    .when('pkOperator', {
+      is: Joi.valid('BEGINS_WITH').required(),
+      then: Joi.when('targetSk', { is: Joi.exist(), otherwise: Joi.string().allow('') }),
+    }),
   targetSk: Joi.string().optional(),
   pkOperator: Joi.string().valid('BEGINS_WITH', 'EQUALS').optional(),
   skOperator: Joi.string().valid('BEGINS_WITH', 'EQUALS').when('targetSk', {
