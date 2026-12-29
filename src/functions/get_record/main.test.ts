@@ -72,6 +72,18 @@ describe('GET /record/{id} behind the session guard', () => {
     expect(calls).toEqual(['GetItemCommand sessions', 'GetItemCommand grants']);
   });
 
+  test('refuses a record-access grant at the exact moment of its expiry', async () => {
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+    answers['GetItemCommand sessions'] = { Item: sessionItem() };
+    answers['GetItemCommand grants'] = { Item: grantApprovedAgo(HOUR_MS) };
+
+    expect((await openRecord()).statusCode).toBe(404);
+
+    answers['GetItemCommand grants'] = { Item: grantApprovedAgo(HOUR_MS - 1) };
+
+    expect((await openRecord()).statusCode).toBe(200);
+  });
+
   test('reads neither the grant nor the record when the session was revoked', async () => {
     answers['GetItemCommand sessions'] = { Item: sessionItem({ invalidatedAt: Date.now() - 1000 }) };
 

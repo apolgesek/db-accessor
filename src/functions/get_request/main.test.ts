@@ -4,6 +4,8 @@ import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { createSessionEvent, sessionClaims } from '../../shared/testing/session-events';
 import { sessionItem } from '../../shared/testing/session-records';
 
+const HOUR_MS = 3_600_000;
+
 describe('GET /request behind the session guard', () => {
   let lambdaHandler: (event: APIGatewayProxyEvent) => Promise<APIGatewayProxyResult>;
   let readGrants: jest.Mock;
@@ -44,6 +46,23 @@ describe('GET /request behind the session guard', () => {
       count: 1,
       items: [{ pk: 'USER#user-1', status: 'PENDING', isAvailable: false }],
     });
+  });
+
+  test('reports a grant as available until the exact moment of its expiry', async () => {
+    const now = Date.now();
+    jest.spyOn(Date, 'now').mockReturnValue(now);
+    // One-hour grants.
+    const grantApprovedAgo = (ms: number) =>
+      marshall({
+        status: 'APPROVED',
+        duration: 1,
+        approvedBy: [{ role: 'ADMIN', username: 'admin-1', approvedAt: new Date(now - ms).toISOString() }],
+      });
+    readGrants.mockResolvedValue({ Items: [grantApprovedAgo(HOUR_MS - 1), grantApprovedAgo(HOUR_MS)] });
+
+    const result = await lambdaHandler(createSessionEvent(sessionClaims()));
+
+    expect(JSON.parse(result.body).items).toMatchObject([{ isAvailable: true }, { isAvailable: false }]);
   });
 
   // The UI takes a 401 without a code for the end of the login and signs the user out.

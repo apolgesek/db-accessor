@@ -3,10 +3,9 @@ import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { APIResponse } from '../../shared/response';
 import { withSession } from '../../shared/session-guard';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
-import { ApprovedBy, EntityRequest } from '../../shared/entity-request';
+import { EntityRequest } from '../../shared/entity-request';
+import { grantPolicy } from '../../shared/grant-policy';
 import { toAppUsername } from '../../shared/username';
-
-const MS_IN_HOUR = 3_600_000;
 
 class LambdaHandler {
   constructor(private readonly ddbClient: DynamoDBClient) {}
@@ -45,7 +44,7 @@ class LambdaHandler {
     const now = Date.now();
     items = items.map((item) => ({
       ...item,
-      isAvailable: this.setIsAvailable(item, now),
+      isAvailable: grantPolicy.isActive(item, now),
     }));
 
     return APIResponse.success(200, {
@@ -53,14 +52,6 @@ class LambdaHandler {
       count: items.length,
       items,
     });
-  }
-
-  private setIsAvailable(item: EntityRequest, now: number): boolean {
-    const adminApproval = item.approvedBy?.find((x: ApprovedBy) => x.role === 'ADMIN');
-    if (!adminApproval) return false;
-    return (
-      item.status === 'APPROVED' && new Date(adminApproval.approvedAt).getTime() + item.duration * MS_IN_HOUR >= now
-    );
   }
 }
 

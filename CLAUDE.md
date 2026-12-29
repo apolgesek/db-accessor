@@ -42,6 +42,7 @@ Root and `infra/` have separate npm packages/lockfiles. Install dependencies wit
 ## Data and access boundaries
 
 - Reuse `src/shared/ruleset.ts`, `configured-table.ts`, and `pii-scan.ts` key helpers/contracts. Grant attributes are lowercase (`pk`, `sk`, `gsiPendingPk`, `gsiAllPk`); key formats live in `create_request/main.ts`.
+- `src/shared/grant-policy.ts` is the only definition of an active record-access grant. Use it instead of comparing statuses, approval times, or durations in a handler.
 - `get_record` resolves active ruleset scopes and unredact paths before redaction. Detector/redactor share `src/shared/path-pattern.ts` (`*`, `[]`, `[i]`, no `$` prefix); preserve compatibility.
 - Shared `getStsSession` caches cross-account `DbAccessorAppRole` credentials. Scanning requires target-role `dynamodb:Scan` permission.
 - STS role assumption always uses `eu-central-1`; DynamoDB clients still use the requested target region. `/accounts.regionsByAccount` lists enabled regions using each allowed account's role and requires target-role `ec2:DescribeRegions` on `*`. SSM supplies display names only.
