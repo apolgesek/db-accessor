@@ -1,4 +1,5 @@
-import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
+import { DynamoDBClient, PutItemCommandInput } from '@aws-sdk/client-dynamodb';
+import { SQSClient } from '@aws-sdk/client-sqs';
 import { STSClient } from '@aws-sdk/client-sts';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { marshall } from '@aws-sdk/util-dynamodb';
@@ -7,6 +8,7 @@ import { ActiveRulesetScope } from '../../shared/ruleset';
 import { describedTable } from '../../shared/testing/described-table';
 import { createSessionEvent, sessionClaims } from '../../shared/testing/session-events';
 import { sessionItem } from '../../shared/testing/session-records';
+import { buildCommentDocument } from '../issue_tracking_audit_worker/main';
 
 const HOUR_MS = 3_600_000;
 
@@ -14,6 +16,7 @@ describe('GET /record/{id} behind the session guard', () => {
   let lambdaHandler: (event: APIGatewayProxyEvent) => Promise<APIGatewayProxyResult>;
   let answers: Record<string, unknown>;
   let calls: string[];
+  let sentMessages: string[];
 
   beforeAll(() => {
     process.env.COGNITO_CLIENT_ID = 'web-client';
@@ -22,7 +25,8 @@ describe('GET /record/{id} behind the session guard', () => {
     process.env.GRANTS_TABLE_NAME = 'grants';
     process.env.AUDIT_LOGS_TABLE_NAME = 'audit';
     process.env.RULESET_TABLE_NAME = 'rulesets';
-    // The guard's session store reads its table name when the handler module loads.
+    process.env.ISSUE_TRACKING_AUDIT_QUEUE_URL = 'https://sqs.example/queue';
+    // The guard's session store and the audit publisher read their settings when the handler module loads.
     ({ lambdaHandler } = jest.requireActual('./main'));
   });
 
@@ -30,6 +34,7 @@ describe('GET /record/{id} behind the session guard', () => {
     jest.spyOn(console, 'info').mockImplementation();
     jest.spyOn(console, 'warn').mockImplementation();
     calls = [];
+    sentMessages = [];
     answers = {
       'GetItemCommand sessions': { Item: sessionItem() },
       'GetItemCommand grants': { Item: grantApprovedAgo(HOUR_MS / 2) },
@@ -46,6 +51,9 @@ describe('GET /record/{id} behind the session guard', () => {
     };
     jest.spyOn(DynamoDBClient.prototype, 'send').mockImplementation(answer);
     jest.spyOn(DynamoDBDocumentClient.prototype, 'send').mockImplementation(answer);
+    jest.spyOn(SQSClient.prototype, 'send').mockImplementation(async (command: object) => {
+      sentMessages.push((command as { input: { MessageBody: string } }).input.MessageBody);
+    });
     jest.spyOn(STSClient.prototype, 'send').mockImplementation(async () => ({
       Credentials: { AccessKeyId: 'fake', SecretAccessKey: 'fake', SessionToken: 'fake' },
     }));
@@ -68,6 +76,19 @@ describe('GET /record/{id} behind the session guard', () => {
     expect(result.headers).toMatchObject({ 'Cache-Control': 'no-store' });
     expect(JSON.parse(result.body)).toMatchObject({ item: { id: 'order-1', total: 12 }, maskRuleset: [] });
     expect(calls).toContain('PutItemCommand audit');
+  });
+
+  test('sends an audit event that the worker turns into a comment with the time of the audit log entry', async () => {
+    await openRecord();
+
+    const inputs = jest
+      .mocked(DynamoDBClient.prototype.send)
+      .mock.calls.map(([command]) => command.input as PutItemCommandInput);
+    const auditLog = inputs.find((input) => input.TableName === 'audit');
+    const openedAt = new Date(Number(auditLog?.Item?.createdAt.N)).toISOString();
+
+    expect(sentMessages).toHaveLength(1);
+    expect(JSON.stringify(buildCommentDocument(JSON.parse(sentMessages[0])))).toContain(`Occurred at: ${openedAt}`);
   });
 
   test('redacts the paths of every matching scope, whether or not another scope has rules', async () => {
