@@ -9,6 +9,6 @@ export type IssueTrackingAuditEvent = {
   targetSk: string;
   accountId: string;
   region: string;
-  dateTime: string;
+  dateTime: string; // ISO 8601
   stage?: string;
 };

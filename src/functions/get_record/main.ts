@@ -101,26 +101,26 @@ class LambdaHandler {
 
     const accessor = new RecordAccessor(targetDbClient);
     const record = await accessor.getRecord(item, tableKeys, maskRuleset);
-    const createdAt = new Date().getTime().toString();
+    const openedAt = new Date();
 
     await this.ddbClient.send(
       new PutItemCommand({
         TableName: process.env.AUDIT_LOGS_TABLE_NAME,
         Item: {
           userId: { S: item.userId },
-          createdAt: { N: createdAt },
+          createdAt: { N: openedAt.getTime().toString() },
           table: { S: item.table },
           targetPk: { S: item.targetPk },
           targetSk: { S: item.targetSk || 'N/A' },
         },
       }),
     );
-    await this.publishIssueTrackingAuditEvent(item, createdAt);
+    await this.publishIssueTrackingAuditEvent(item, openedAt);
 
     return APIResponse.success(200, { item: record, maskRuleset, request: item });
   }
 
-  private async publishIssueTrackingAuditEvent(item: EntityRequest, createdAt: string): Promise<void> {
+  private async publishIssueTrackingAuditEvent(item: EntityRequest, openedAt: Date): Promise<void> {
     const requestId = item.sk.split('#').at(-1) ?? '';
     const issueKey = item.issueKey;
 
@@ -137,7 +137,7 @@ class LambdaHandler {
         accountId: item.accountId,
         region: item.region,
         stage: process.env.STAGE,
-        dateTime: createdAt,
+        dateTime: openedAt.toISOString(),
       });
     } catch (err) {
       console.warn('Failed to enqueue issue tracking audit event', {
