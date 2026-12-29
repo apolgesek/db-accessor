@@ -63,3 +63,5 @@ Session routes and business routes refuse with these codes in the body's `code`:
 | 503 | `SESSION_UNAVAILABLE` | The session could not be checked. | Keeps the session; the request failed |
 
 A business route must not answer 401 for any other reason, because the UI takes it for the end of the login. Missing permissions are 403.
+
+`POST /request/{id}/unredact` also answers 409 `GRANT_NOT_ACTIVE` when the record-access grant is pending, rejected, or expired. It says nothing about the session: the UI keeps the login and tells the user to create a new request.
