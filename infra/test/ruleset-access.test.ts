@@ -22,7 +22,7 @@ describe('access to the rulesets table', () => {
     );
   });
 
-  test.each(['create-request', 'get-record'])('lets %s read rulesets, but not write them', (functionName) => {
+  function rulesetAccess(functionName: string): { tableName: unknown; actions: string[] } {
     const [{ Properties: fn }] = Object.values(
       template.findResources('AWS::Lambda::Function', {
         Properties: { FunctionName: `db-accessor-dev-${functionName}` },
@@ -35,10 +35,23 @@ describe('access to the rulesets table', () => {
       .filter((statement) => JSON.stringify(statement.Resource).includes(tableLogicalId))
       .flatMap((statement) => statement.Action);
 
-    expect(fn.Environment.Variables.RULESET_TABLE_NAME).toEqual({ Ref: tableLogicalId });
+    return { tableName: fn.Environment.Variables.RULESET_TABLE_NAME, actions };
+  }
+
+  test.each(['create-request', 'get-record'])('lets %s read rulesets, but not write them', (functionName) => {
+    const { tableName, actions } = rulesetAccess(functionName);
+
+    expect(tableName).toEqual({ Ref: tableLogicalId });
     expect(actions).toContain('dynamodb:GetItem');
     expect(
       actions.filter((action) => !/^dynamodb:(BatchGet|Get|Query|Scan|Describe|ConditionCheck)/.test(action)),
     ).toEqual([]);
+  });
+
+  test('lets admin-delete-ruleset change rulesets, but not delete their history', () => {
+    const { tableName, actions } = rulesetAccess('admin-delete-ruleset');
+
+    expect(tableName).toEqual({ Ref: tableLogicalId });
+    expect(actions.sort()).toEqual(['dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem']);
   });
 });

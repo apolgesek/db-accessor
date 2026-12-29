@@ -35,6 +35,7 @@ export const REST_LAMBDA_KEYS = {
   'mark-notifications-read': 'markNotificationsReadFn',
   'admin-create-ruleset': 'adminCreateRulesetFn',
   'admin-get-ruleset': 'adminGetRulesetFn',
+  'admin-delete-ruleset': 'adminDeleteRulesetFn',
   'admin-create-configured-table': 'adminCreateConfiguredTableFn',
   'admin-update-pii-detection': 'adminUpdatePiiDetectionFn',
   'admin-get-pii-suggestions': 'adminGetPiiSuggestionsFn',

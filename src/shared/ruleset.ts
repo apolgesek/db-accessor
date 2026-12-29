@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { getTimeBucket } from './time.util';
 
 export type RulesetRule = {
   path: string;
@@ -61,6 +62,23 @@ export function getRulesetAccountRegionTablePk(
 
 export function getRulesetAccountRegionTableSk(createdAtTimestamp: number, scopeKey: string): string {
   return `${createdAtTimestamp}#${scopeKey}`;
+}
+
+// All keys of the history entry for one change of a scope.
+export function getRulesetHistoryKeys(
+  { accountId, region, table, scopeKey }: { accountId: string; region: string; table: string; scopeKey: string },
+  changedAt: number,
+) {
+  const timeBucket = getTimeBucket(changedAt);
+
+  return {
+    pk: getRulesetHistoryPk(accountId, timeBucket),
+    sk: getRulesetHistorySk(changedAt, region, table, scopeKey),
+    gsiAccountRegionPk: getRulesetAccountRegionPk(accountId, region, timeBucket),
+    gsiAccountRegionSk: getRulesetAccountRegionSk(changedAt, table, scopeKey),
+    gsiAccountRegionTablePk: getRulesetAccountRegionTablePk(accountId, region, table, timeBucket),
+    gsiAccountRegionTableSk: getRulesetAccountRegionTableSk(changedAt, scopeKey),
+  };
 }
 
 export function getRulesetSnapshotPk(accountId: string, region: string, table: string): string {
