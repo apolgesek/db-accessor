@@ -70,7 +70,6 @@ export class DbAccessorStack extends cdk.Stack {
       stage: props.stage,
       baseProjectName: props.projectName,
       requestStatusEmailSource: requestStatusEmail.sourceEmail,
-      requestStatusEmailIdentityArn: requestStatusEmail.emailIdentityArn,
       sharedEnvironment,
       tables,
       messaging,

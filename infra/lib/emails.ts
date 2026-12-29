@@ -5,7 +5,6 @@ import { Construct } from 'constructs';
 
 export interface RequestStatusEmailResources {
   sourceEmail: string;
-  emailIdentityArn: string;
 }
 
 export interface CreateRequestStatusEmailResourcesOptions {
@@ -19,7 +18,6 @@ export function createRequestStatusEmailResources(
   scope: Construct,
   options: CreateRequestStatusEmailResourcesOptions,
 ): RequestStatusEmailResources {
-  const stack = cdk.Stack.of(scope);
   const sourceEmail = `noreply@${options.domain}`;
   const hostedZoneName = withTrailingDot(options.hostedZoneName);
 
@@ -53,14 +51,7 @@ export function createRequestStatusEmailResources(
     removalPolicy: options.removalPolicy,
   });
 
-  return {
-    sourceEmail,
-    emailIdentityArn: stack.formatArn({
-      service: 'ses',
-      resource: 'identity',
-      resourceName: identity.ref,
-    }),
-  };
+  return { sourceEmail };
 }
 
 function createDkimRecord(
