@@ -11,6 +11,7 @@ import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { EntityRequest } from '../../shared/entity-request';
 import { getStsSession } from '../../shared/get-sts-session';
+import { grantPolicy } from '../../shared/grant-policy';
 import { IssueTrackingAuditEvent } from '../../shared/issue-tracking-audit-event';
 import { APIResponse } from '../../shared/response';
 import { withSession } from '../../shared/session-guard';
@@ -23,8 +24,6 @@ import {
 import { toAppUsername } from '../../shared/username';
 import { DEFAULT_REDACTION, PathPatternRedactor } from './redactor';
 import { base64urlDecode, toJsonSafe } from './utils';
-
-const MS_IN_HOUR = 3_600_000;
 
 interface IIssueTrackingAuditPublisher {
   publish(event: IssueTrackingAuditEvent): Promise<void>;
@@ -76,9 +75,8 @@ class LambdaHandler {
     }
 
     const item = unmarshall(getItemResponse.Item) as EntityRequest;
-    const adminApproval = item.approvedBy?.find((x) => x.role === 'ADMIN');
 
-    if (!adminApproval || Date.now() > new Date(adminApproval.approvedAt).getTime() + item.duration * MS_IN_HOUR) {
+    if (!grantPolicy.isActive(item, Date.now())) {
       return APIResponse.error(404);
     }
 
