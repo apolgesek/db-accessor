@@ -28,6 +28,7 @@ export const REST_ROUTES = [
   { method: 'POST', path: '/notifications/read', functionName: 'mark-notifications-read', policy: 'session' },
   { method: 'POST', path: '/admin/create-ruleset', functionName: 'admin-create-ruleset', policy: 'session' },
   { method: 'GET', path: '/admin/ruleset', functionName: 'admin-get-ruleset', policy: 'session' },
+  { method: 'DELETE', path: '/admin/ruleset', functionName: 'admin-delete-ruleset', policy: 'session' },
   {
     method: 'POST',
     path: '/admin/configured-tables',

@@ -13,17 +13,11 @@ import { APIResponse } from '../../shared/response';
 import { withSession } from '../../shared/session-guard';
 import {
   ACTIVE_RULESET_SK,
-  getRulesetAccountRegionPk,
-  getRulesetAccountRegionSk,
-  getRulesetAccountRegionTablePk,
-  getRulesetAccountRegionTableSk,
-  getRulesetHistoryPk,
-  getRulesetHistorySk,
+  getRulesetHistoryKeys,
   getRulesetScopeKey,
   getRulesetSnapshotPk,
 } from '../../shared/ruleset';
 import { requestSchema } from './request-schema';
-import { getTimeBucket } from '../../shared/time.util';
 import { isAdmin } from '../../shared/auth';
 
 class LambdaHandler {
@@ -122,14 +116,12 @@ class LambdaHandler {
     const docClient = DynamoDBDocumentClient.from(this.ddbClient);
     const dateNow = Date.now();
     const createdAt = new Date(dateNow).toISOString();
-    const timeBucket = getTimeBucket(dateNow);
     const scopeKey = getRulesetScopeKey(targetPk, targetSk, pkOperator, skOperator);
     const isNewScope = version == null;
     const nextVersion = (version ?? 0) + 1;
 
     const historyItem: Record<string, unknown> = {
-      pk: getRulesetHistoryPk(accountId, timeBucket),
-      sk: getRulesetHistorySk(dateNow, region, table, scopeKey),
+      ...getRulesetHistoryKeys({ accountId, region, table, scopeKey }, dateNow),
       entityType: 'RULESET_HISTORY',
       createdAt,
       createdAtTimestamp: dateNow,
@@ -139,10 +131,6 @@ class LambdaHandler {
       targetPk,
       ruleset,
       scopeKey,
-      gsiAccountRegionPk: getRulesetAccountRegionPk(accountId, region, timeBucket),
-      gsiAccountRegionSk: getRulesetAccountRegionSk(dateNow, table, scopeKey),
-      gsiAccountRegionTablePk: getRulesetAccountRegionTablePk(accountId, region, table, timeBucket),
-      gsiAccountRegionTableSk: getRulesetAccountRegionTableSk(dateNow, scopeKey),
     };
 
     if (pkOperator) {

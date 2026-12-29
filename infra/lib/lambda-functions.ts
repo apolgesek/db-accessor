@@ -48,6 +48,7 @@ export interface ApplicationLambdaFunctions {
   adminRejectRequestFn: lambda.IFunction;
   adminCreateRulesetFn: lambda.IFunction;
   adminGetRulesetFn: lambda.IFunction;
+  adminDeleteRulesetFn: lambda.IFunction;
   adminCreateConfiguredTableFn: lambda.IFunction;
   adminDeleteConfiguredTableFn: lambda.IFunction;
   adminUpdatePiiDetectionFn: lambda.IFunction;
@@ -438,6 +439,16 @@ export function createApplicationLambdaFunctions(
   });
   tables.rulesetTable.grantReadData(adminGetRulesetFn);
 
+  const adminDeleteRulesetFn = createConfiguredLambda(scope, options, {
+    fnName: 'admin-delete-ruleset',
+    environment: {
+      RULESET_TABLE_NAME: tables.rulesetTable.tableName,
+      ...sharedEnvironment,
+    },
+  });
+  // Removes a scope by updating the snapshot, and never deletes items, so that the history stays.
+  tables.rulesetTable.grant(adminDeleteRulesetFn, 'dynamodb:GetItem', 'dynamodb:PutItem', 'dynamodb:UpdateItem');
+
   const adminCreateConfiguredTableFn = createConfiguredLambda(scope, options, {
     fnName: 'admin-create-configured-table',
     environment: {
@@ -517,6 +528,7 @@ export function createApplicationLambdaFunctions(
     adminRejectRequestFn,
     adminCreateRulesetFn,
     adminGetRulesetFn,
+    adminDeleteRulesetFn,
     adminCreateConfiguredTableFn,
     adminDeleteConfiguredTableFn,
     adminUpdatePiiDetectionFn,
