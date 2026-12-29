@@ -43,9 +43,11 @@ export interface ApplicationLambdaFunctions {
   getNotificationsFn: lambda.IFunction;
   markNotificationsReadFn: lambda.IFunction;
   getConfiguredTablesFn: lambda.IFunction;
+  cancelRequestFn: lambda.IFunction;
   adminGetRequestFn: lambda.IFunction;
   adminApproveRequestFn: lambda.IFunction;
   adminRejectRequestFn: lambda.IFunction;
+  adminRevokeRequestFn: lambda.IFunction;
   adminCreateRulesetFn: lambda.IFunction;
   adminGetRulesetFn: lambda.IFunction;
   adminDeleteRulesetFn: lambda.IFunction;
@@ -386,6 +388,12 @@ export function createApplicationLambdaFunctions(
   });
   tables.configuredTablesTable.grantReadData(getConfiguredTablesFn);
 
+  const cancelRequestFn = createConfiguredLambda(scope, options, {
+    fnName: 'cancel-request',
+    environment: sharedEnvironment,
+  });
+  tables.grantTable.grant(cancelRequestFn, 'dynamodb:UpdateItem');
+
   const adminGetRequestFn = createConfiguredLambda(scope, options, {
     fnName: 'admin-get-request',
     environment: sharedEnvironment,
@@ -413,6 +421,17 @@ export function createApplicationLambdaFunctions(
   });
   tables.grantTable.grantReadWriteData(adminRejectRequestFn);
   messaging.requestStatusTopic.grantPublish(adminRejectRequestFn);
+
+  const adminRevokeRequestFn = createConfiguredLambda(scope, options, {
+    fnName: 'admin-revoke-request',
+    environment: {
+      ...sharedEnvironment,
+      REQUEST_STATUS_TOPIC_ARN: messaging.requestStatusTopic.topicArn,
+      STAGE: options.stage,
+    },
+  });
+  tables.grantTable.grant(adminRevokeRequestFn, 'dynamodb:GetItem', 'dynamodb:UpdateItem');
+  messaging.requestStatusTopic.grantPublish(adminRevokeRequestFn);
 
   const adminCreateRulesetFn = createConfiguredLambda(scope, options, {
     fnName: 'admin-create-ruleset',
@@ -523,9 +542,11 @@ export function createApplicationLambdaFunctions(
     getNotificationsFn,
     markNotificationsReadFn,
     getConfiguredTablesFn,
+    cancelRequestFn,
     adminGetRequestFn,
     adminApproveRequestFn,
     adminRejectRequestFn,
+    adminRevokeRequestFn,
     adminCreateRulesetFn,
     adminGetRulesetFn,
     adminDeleteRulesetFn,

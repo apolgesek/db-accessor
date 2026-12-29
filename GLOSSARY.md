@@ -44,6 +44,14 @@ _Avoid_: Grace period, suspended session
 Permission to access records within an approved scope for its own validity period. Qualifying activity extends a browser login session, never a record-access grant.
 _Avoid_: Login permission, session extension
 
+**Cancelled request**:
+A request that its requester withdrew while it was pending. It never gave access.
+_Avoid_: Deleted request, withdrawn grant
+
+**Revoked grant**:
+A record-access grant that an administrator ended before it expired, with a comment for the requester. The approval stays recorded.
+_Avoid_: Rejected grant, cancelled grant
+
 **Ruleset scope**:
 The keys a ruleset applies to: one partition key or a prefix of it, optionally narrowed by a sort key or its prefix. An empty partition key prefix covers the whole table.
 _Avoid_: Ruleset filter, ruleset target

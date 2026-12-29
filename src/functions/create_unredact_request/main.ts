@@ -8,6 +8,7 @@ import { marshall, unmarshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { EntityRequest, UnredactRequest } from '../../shared/entity-request';
 import { grantPolicy } from '../../shared/grant-policy';
+import { grantNotActive } from '../../shared/request-conflicts';
 import { APIResponse } from '../../shared/response';
 import { withSession } from '../../shared/session-guard';
 import { toAppUsername } from '../../shared/username';
@@ -86,10 +87,6 @@ class LambdaHandler {
 
     return APIResponse.success(201, { id: requestId });
   }
-}
-
-function grantNotActive(): APIGatewayProxyResult {
-  return APIResponse.error(409, 'Grant not active', { code: 'GRANT_NOT_ACTIVE' });
 }
 
 const handlerInstance = new LambdaHandler(new DynamoDBClient({ region: process.env.AWS_REGION }));

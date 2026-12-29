@@ -8,7 +8,7 @@ import { SQSBatchResponse, SQSEvent, SQSRecord } from 'aws-lambda';
 import { errorSummary } from '../../shared/error-summary';
 import { recordOperationalFailure } from '../../shared/operational-metrics';
 import { RequestNotification } from '../../shared/request-notification';
-import { getRequestIdFromSk, RequestStatusEvent } from '../../shared/request-status-event';
+import { getRequestIdFromSk, parseRequestStatusEvent } from '../../shared/request-status-event';
 import { createSessionService, SessionService } from '../../shared/session-service';
 
 // A connection without both a session and its owner never receives notifications.
@@ -213,20 +213,6 @@ export class LambdaHandler {
       throw error;
     }
   }
-}
-
-function parseRequestStatusEvent(body: string): RequestStatusEvent {
-  const parsed = JSON.parse(body) as RequestStatusEvent;
-
-  if (
-    parsed.version !== 1 ||
-    (parsed.eventType !== 'RequestApproved' && parsed.eventType !== 'RequestRejected') ||
-    (parsed.status !== 'APPROVED' && parsed.status !== 'REJECTED')
-  ) {
-    throw new Error('Unsupported request status event');
-  }
-
-  return parsed;
 }
 
 // `notify` covers one SQS record, `deliver` one of its destinations. Carries no session IDs and nothing of the

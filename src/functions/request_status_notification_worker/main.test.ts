@@ -56,6 +56,18 @@ describe('request status notification worker', () => {
   const storedNotifications = () =>
     ddbSend.mock.calls.map(([command]) => command).filter((command) => command instanceof PutItemCommand);
 
+  test('delivers a revocation with its comment', async () => {
+    const event = { ...statusEvent, eventType: 'RequestRevoked', status: 'REVOKED' };
+
+    await handler.handle(createEvent(JSON.stringify({ ...event, request: { ...event.request, comment: 'Mistake' } })));
+
+    const [message] = post.mock.calls.map(([command]) =>
+      JSON.parse(Buffer.from((command as PostToConnectionCommand).input.Data as Uint8Array).toString()),
+    );
+    expect(message.notification).toMatchObject({ status: 'REVOKED', comment: 'Mistake' });
+    expect(storedNotifications()).toHaveLength(1);
+  });
+
   test('delivers to the active session only, and still stores the notification, when another one expired', async () => {
     connections = [connection('connection-expired', 'lineage-2'), active];
     sessions.records.set('lineage-2', activeSessionRecord(NOW, { sessionId: 'lineage-2', idleExpiresAt: NOW }));
