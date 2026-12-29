@@ -1,8 +1,10 @@
+import { RequestStatusDecision } from './request-status-event';
+
 export type RequestNotification = {
   type: 'REQUEST_STATUS_CHANGED';
   id: string;
   userId: string;
-  status: 'APPROVED' | 'REJECTED';
+  status: RequestStatusDecision;
   requestId: string;
   requestPk: string;
   requestSk: string;

@@ -16,9 +16,12 @@ describe('grant policy', () => {
     expect(grantPolicy.isActive(approvedGrant(), now)).toBe(active);
   });
 
-  test.each(['PENDING', 'REJECTED'] as const)('a %s request is not active, whatever its approvals say', (status) => {
-    expect(grantPolicy.isActive({ ...approvedGrant(), status }, EXPIRY - 1)).toBe(false);
-  });
+  test.each(['PENDING', 'REJECTED', 'CANCELLED', 'REVOKED'] as const)(
+    'a %s request is not active, whatever its approvals say',
+    (status) => {
+      expect(grantPolicy.isActive({ ...approvedGrant(), status }, EXPIRY - 1)).toBe(false);
+    },
+  );
 
   test.each([[undefined], [[]]])('without an administrator approval there is no expiry and no access', (approvedBy) => {
     const request = { ...approvedGrant(), approvedBy };

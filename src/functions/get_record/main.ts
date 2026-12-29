@@ -9,6 +9,7 @@ import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { loadActiveRulesets, rulesetRequired } from '../../shared/active-rulesets';
+import { base64urlDecode } from '../../shared/base64url';
 import { EntityRequest } from '../../shared/entity-request';
 import { getStsSession } from '../../shared/get-sts-session';
 import { grantPolicy } from '../../shared/grant-policy';
@@ -18,7 +19,7 @@ import { withSession } from '../../shared/session-guard';
 import { resolveCoverage } from '../../shared/ruleset';
 import { toAppUsername } from '../../shared/username';
 import { DEFAULT_REDACTION, PathPatternRedactor } from './redactor';
-import { base64urlDecode, toJsonSafe } from './utils';
+import { toJsonSafe } from './utils';
 
 interface IIssueTrackingAuditPublisher {
   publish(event: IssueTrackingAuditEvent): Promise<void>;
@@ -62,6 +63,7 @@ class LambdaHandler {
           pk: { S: `USER#${username}` },
           sk: { S: base64urlDecode(pathParams.id as string) },
         },
+        ConsistentRead: true, // a revoked grant must not give access any more
       }),
     );
 

@@ -3,7 +3,7 @@ import { SESv2Client } from '@aws-sdk/client-sesv2';
 import { SQSBatchResponse, SQSEvent, SQSRecord } from 'aws-lambda';
 import { RequesterEmailProvider, CognitoRequesterEmailProvider } from '../../shared/requester-email';
 import { RequestStatusEmailNotifier, SesRequestStatusEmailNotifier } from '../../shared/request-status-email';
-import { getRequestIdFromSk, RequestStatusEvent } from '../../shared/request-status-event';
+import { getRequestIdFromSk, parseRequestStatusEvent } from '../../shared/request-status-event';
 
 class LambdaHandler {
   constructor(
@@ -44,20 +44,6 @@ class LambdaHandler {
       reason: event.request.reason,
     });
   }
-}
-
-function parseRequestStatusEvent(body: string): RequestStatusEvent {
-  const parsed = JSON.parse(body) as RequestStatusEvent;
-
-  if (
-    parsed.version !== 1 ||
-    (parsed.eventType !== 'RequestApproved' && parsed.eventType !== 'RequestRejected') ||
-    (parsed.status !== 'APPROVED' && parsed.status !== 'REJECTED')
-  ) {
-    throw new Error('Unsupported request status event');
-  }
-
-  return parsed;
 }
 
 const handlerInstance = new LambdaHandler(

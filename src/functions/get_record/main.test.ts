@@ -126,6 +126,15 @@ describe('GET /record/{id} behind the session guard', () => {
     expect(calls).not.toContain('GetItemCommand orders');
   });
 
+  test('refuses a revoked grant, and reads it as it is stored now', async () => {
+    answers['GetItemCommand grants'] = { Item: grantApprovedAgo(HOUR_MS / 2, { status: 'REVOKED' }) };
+
+    expect((await openRecord()).statusCode).toBe(404);
+
+    const inputs = jest.mocked(DynamoDBClient.prototype.send).mock.calls.map(([command]) => command.input);
+    expect(inputs).toContainEqual(expect.objectContaining({ TableName: 'grants', ConsistentRead: true }));
+  });
+
   test('refuses an expired record-access grant although the session is active', async () => {
     answers['GetItemCommand grants'] = { Item: grantApprovedAgo(HOUR_MS + 1000) };
 

@@ -1,8 +1,9 @@
 import { SendEmailCommand, SESv2Client } from '@aws-sdk/client-sesv2';
+import { RequestStatusDecision } from './request-status-event';
 
 export type RequestStatusEmailMessage = {
   recipientEmail: string;
-  status: 'APPROVED' | 'REJECTED';
+  status: RequestStatusDecision;
   id: string;
   accountId: string;
   region: string;

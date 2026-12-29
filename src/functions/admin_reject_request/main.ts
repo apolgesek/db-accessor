@@ -1,5 +1,13 @@
-import { AttributeValue, DynamoDBClient, GetItemCommand, UpdateItemCommand } from '@aws-sdk/client-dynamodb';
+import {
+  AttributeValue,
+  ConditionalCheckFailedException,
+  DynamoDBClient,
+  GetItemCommand,
+  UpdateItemCommand,
+} from '@aws-sdk/client-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
+import { notPending } from '../../shared/request-conflicts';
+import { toEventRequest } from '../../shared/request-status-event';
 import { APIResponse } from '../../shared/response';
 import { withSession } from '../../shared/session-guard';
 import { requestSchema } from './request-schema';
@@ -77,7 +85,13 @@ class LambdaHandler {
         },
       },
     });
-    await this.ddbClient.send(updateItemCmd);
+    try {
+      await this.ddbClient.send(updateItemCmd);
+    } catch (err) {
+      if (err instanceof ConditionalCheckFailedException) return notPending();
+      throw err;
+    }
+
     await this.eventPublisher.publish({
       version: 1,
       eventType: 'RequestRejected',
@@ -87,19 +101,7 @@ class LambdaHandler {
         role: 'ADMIN',
         username,
       },
-      request: {
-        pk: existingItem.pk,
-        sk: existingItem.sk,
-        accountId: existingItem.accountId,
-        region: existingItem.region,
-        table: existingItem.table,
-        targetPk: existingItem.targetPk,
-        targetSk: existingItem.targetSk,
-        reason: existingItem.reason,
-        userId: existingItem.userId,
-        issueKey: existingItem.issueKey,
-        comment: body.comment || '',
-      },
+      request: toEventRequest(existingItem, body.comment || ''),
       stage: process.env.STAGE,
     });
     const updatedItemResponse = await this.ddbClient.send(getItemCmd);

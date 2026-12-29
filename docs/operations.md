@@ -74,6 +74,8 @@ Session routes and business routes refuse with these codes in the body's `code`:
 
 A business route must not answer 401 for any other reason, because the UI takes it for the end of the login. Missing permissions are 403.
 
-`POST /request/{id}/unredact` also answers 409 `GRANT_NOT_ACTIVE` when the record-access grant is pending, rejected, or expired. It says nothing about the session: the UI keeps the login and tells the user to create a new request.
+`POST /request/{id}/unredact` also answers 409 `GRANT_NOT_ACTIVE` when the record-access grant is pending, rejected, revoked, or expired. It says nothing about the session: the UI keeps the login and tells the user to create a new request.
+
+`PUT /admin/revoke-request` answers the same 409 when there is no active grant to revoke. `POST /request/{id}/cancel`, `PUT /admin/approve-request` and `PUT /admin/reject-request` answer 409 `NOT_PENDING` when the request was decided or cancelled meanwhile.
 
 `POST /request` and `GET /record/{id}` answer 403 `RULESET_REQUIRED` when no active ruleset scope covers the record. Neither looks the record up first, so the answer does not tell whether it exists. The UI tells the user to ask an administrator for a ruleset.
