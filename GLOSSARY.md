@@ -56,6 +56,10 @@ _Avoid_: Rejected grant, cancelled grant
 The keys a ruleset applies to: one partition key or a prefix of it, optionally narrowed by a sort key or its prefix. Only string keys have prefixes. An empty partition key prefix covers the whole table.
 _Avoid_: Ruleset filter, ruleset target
 
+**Reduced key**:
+The one spelling of a record key, by its type in the table: `5` for the number entered as `05` or `5.0`. Requests and ruleset scopes hold only reduced keys, so that every spelling gets the same redaction.
+_Avoid_: Normalized key, canonical key
+
 **Covered record**:
 A record that at least one active ruleset scope matches, even one without rules. Only covered records can be requested and returned.
 _Avoid_: Configured record, protected record

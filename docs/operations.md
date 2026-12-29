@@ -27,6 +27,12 @@ Records are returned only when an active ruleset scope covers them.
 
 Rolling the backend back below this version returns uncovered records unredacted again. Add the missing ruleset instead.
 
+## Releasing number and binary keys
+
+1. Before the release, look for ruleset scopes with a partition key prefix on tables that have a number or binary key. Earlier versions saved them without checking the keys.
+2. Release the backend, then the UI.
+3. Remove such a scope when its prefix is for a key that is not a string, or its sort key is not a reduced key, such as `5.0`. Add it again with the exact key. Until then it may not match, and its paths are not redacted in records that another scope covers.
+
 ## Alarms
 
 The alarms notify nobody, by choice. They show their state in CloudWatch (`eu-central-1`), so look there when something seems wrong.

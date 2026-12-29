@@ -53,19 +53,19 @@ class LambdaHandler {
       return APIResponse.error(400, 'Invalid request');
     }
 
-    const targetPk = reduceKey(tableKeys.partitionKey, result.value.targetPk);
+    const reducedPk = reduceKey(tableKeys.partitionKey, result.value.targetPk);
 
-    if (!targetPk.valid) {
-      return invalidKey(targetPk);
+    if (!reducedPk.valid) {
+      return invalidKey(reducedPk);
     }
 
-    const targetSk = tableKeys.sortKey && reduceKey(tableKeys.sortKey, result.value.targetSk);
+    const reducedSk = tableKeys.sortKey && reduceKey(tableKeys.sortKey, result.value.targetSk);
 
-    if (targetSk && !targetSk.valid) {
-      return invalidKey(targetSk);
+    if (reducedSk && !reducedSk.valid) {
+      return invalidKey(reducedSk);
     }
 
-    const recordKeys = { targetPk: targetPk.value, targetSk: targetSk?.value };
+    const recordKeys = { targetPk: reducedPk.value, targetSk: reducedSk?.value };
 
     // Refused before the record is looked up, so that the answer does not tell whether it exists.
     const coverage = resolveCoverage(await loadActiveRulesets(this.ddbClient, result.value), recordKeys);
