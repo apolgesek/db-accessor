@@ -114,21 +114,22 @@ function matchesScope(
   return request.targetSk === scope.targetSk;
 }
 
-export function resolveActiveMaskRuleset(
+export type Coverage = { covered: false } | { covered: true; paths: string[] }; // unique paths of all matching scopes, may be empty
+
+// A record is covered when at least one active scope matches its keys, whether or not that scope has rules. Records
+// that are not covered must not be returned.
+export function resolveCoverage(
   activeRulesets: Record<string, ActiveRulesetScope> | undefined,
-  request: {
+  keys: {
     targetPk: string;
     targetSk?: string;
   },
-): string[] | null {
-  if (!activeRulesets) {
-    return null;
+): Coverage {
+  const scopes = Object.values(activeRulesets ?? {}).filter((scope) => matchesScope(scope, keys));
+
+  if (scopes.length === 0) {
+    return { covered: false };
   }
 
-  const rules = Object.values(activeRulesets)
-    .filter((scope) => matchesScope(scope, request))
-    .flatMap((scope) => getRulesetPaths(scope.ruleset));
-
-  const uniqueRules = Array.from(new Set(rules));
-  return uniqueRules.length > 0 ? uniqueRules : null;
+  return { covered: true, paths: [...new Set(scopes.flatMap((scope) => getRulesetPaths(scope.ruleset)))] };
 }

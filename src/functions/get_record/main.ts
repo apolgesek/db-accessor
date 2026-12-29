@@ -5,22 +5,17 @@ import {
   GetItemCommand,
   PutItemCommand,
 } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand } from '@aws-sdk/lib-dynamodb';
 import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
+import { loadActiveRulesets } from '../../shared/active-rulesets';
 import { EntityRequest } from '../../shared/entity-request';
 import { getStsSession } from '../../shared/get-sts-session';
 import { grantPolicy } from '../../shared/grant-policy';
 import { IssueTrackingAuditEvent } from '../../shared/issue-tracking-audit-event';
 import { APIResponse } from '../../shared/response';
 import { withSession } from '../../shared/session-guard';
-import {
-  ACTIVE_RULESET_SK,
-  ActiveRulesetSnapshot,
-  getRulesetSnapshotPk,
-  resolveActiveMaskRuleset,
-} from '../../shared/ruleset';
+import { resolveCoverage } from '../../shared/ruleset';
 import { toAppUsername } from '../../shared/username';
 import { DEFAULT_REDACTION, PathPatternRedactor } from './redactor';
 import { base64urlDecode, toJsonSafe } from './utils';
@@ -80,6 +75,15 @@ class LambdaHandler {
       return APIResponse.error(404);
     }
 
+    const coverage = resolveCoverage(await loadActiveRulesets(this.ddbClient, item), item);
+
+    if (!coverage.covered) {
+      return APIResponse.error(403, 'No ruleset covers this record', { code: 'RULESET_REQUIRED' });
+    }
+
+    const unredactPaths = item.unredactRequests?.flatMap((r) => r.paths) ?? [];
+    const maskRuleset = coverage.paths.filter((path) => !unredactPaths.includes(path));
+
     const creds = await getStsSession(item.accountId, item.region);
     const targetDbClient = new DynamoDBClient({
       region: item.region,
@@ -95,8 +99,8 @@ class LambdaHandler {
     const pkName = describeTableResponse.Table.KeySchema?.find((k) => k.KeyType === 'HASH')?.AttributeName ?? '';
     const skName = describeTableResponse.Table.KeySchema?.find((k) => k.KeyType === 'RANGE')?.AttributeName;
 
-    const accessor = new RecordAccessor(targetDbClient, this.ddbClient);
-    const result = await accessor.getRecord({ ...item, pkName, skName });
+    const accessor = new RecordAccessor(targetDbClient);
+    const record = await accessor.getRecord({ ...item, pkName, skName }, maskRuleset);
     const createdAt = new Date().getTime().toString();
 
     await this.ddbClient.send(
@@ -113,7 +117,7 @@ class LambdaHandler {
     );
     await this.publishIssueTrackingAuditEvent(item, createdAt);
 
-    return APIResponse.success(200, { ...result, request: item });
+    return APIResponse.success(200, { item: record, maskRuleset, request: item });
   }
 
   private async publishIssueTrackingAuditEvent(item: EntityRequest, createdAt: string): Promise<void> {
@@ -146,14 +150,13 @@ class LambdaHandler {
 }
 
 class RecordAccessor {
-  constructor(
-    private readonly targetDbClient: DynamoDBClient,
-    private readonly metadataDbClient: DynamoDBClient,
-  ) {}
+  constructor(private readonly targetDbClient: DynamoDBClient) {}
 
+  // Undefined when the record does not exist.
   async getRecord(
     request: EntityRequest & { pkName: string; skName?: string },
-  ): Promise<{ item: Record<string, unknown>; maskRuleset: string[] | null } | null> {
+    maskRuleset: string[],
+  ): Promise<Record<string, unknown> | undefined> {
     const pk = request.targetPk;
     const sk = request.targetSk;
     const PK_NAME = request.pkName;
@@ -176,37 +179,10 @@ class RecordAccessor {
       }),
     );
 
-    if (!resp.Item) return null;
+    if (!resp.Item) return undefined;
 
-    let item = toJsonSafe(unmarshall(resp.Item)) as Record<string, unknown>;
-    let maskRuleset = await this.findMaskRuleset(request);
-    const unredactPaths = request.unredactRequests?.flatMap((r) => r.paths) || [];
-
-    if (maskRuleset) {
-      maskRuleset = maskRuleset.filter((r) => !unredactPaths.includes(r));
-    }
-
-    if (maskRuleset) {
-      const redactor = new PathPatternRedactor(maskRuleset, DEFAULT_REDACTION);
-      item = redactor.redact(item);
-    }
-
-    return { item, maskRuleset };
-  }
-
-  async findMaskRuleset(request: EntityRequest): Promise<null | string[]> {
-    const res = await DynamoDBDocumentClient.from(this.metadataDbClient).send(
-      new GetCommand({
-        TableName: process.env.RULESET_TABLE_NAME,
-        Key: {
-          pk: getRulesetSnapshotPk(request.accountId, request.region, request.table),
-          sk: ACTIVE_RULESET_SK,
-        },
-        ConsistentRead: false,
-      }),
-    );
-
-    return resolveActiveMaskRuleset((res.Item as ActiveRulesetSnapshot | undefined)?.activeRulesets, request);
+    const item = toJsonSafe(unmarshall(resp.Item)) as Record<string, unknown>;
+    return new PathPatternRedactor(maskRuleset, DEFAULT_REDACTION).redact(item);
   }
 }
 

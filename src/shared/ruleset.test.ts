@@ -1,5 +1,6 @@
 import {
   ACTIVE_RULESET_SK,
+  ActiveRulesetScope,
   getRulesetAccountRegionPk,
   getRulesetAccountRegionSk,
   getRulesetAccountRegionTablePk,
@@ -8,7 +9,7 @@ import {
   getRulesetHistorySk,
   getRulesetScopeKey,
   getRulesetSnapshotPk,
-  resolveActiveMaskRuleset,
+  resolveCoverage,
 } from './ruleset';
 import { getTimeBucket } from './time.util';
 
@@ -46,117 +47,121 @@ describe('ruleset helpers', () => {
       getRulesetScopeKey('USER#1', 'PROFILE#1', 'EQUALS', 'EQUALS'),
     );
   });
+});
 
-  it('matches prefix and exact scope rules', () => {
+describe('resolveCoverage', () => {
+  const scope = (overrides: Partial<ActiveRulesetScope>): ActiveRulesetScope => ({
+    targetPk: 'USER#1',
+    pkOperator: 'EQUALS',
+    updatedAt: '2026-04-23T00:00:00.000Z',
+    ruleset: [],
+    ...overrides,
+  });
+
+  it('does not cover a record of a table without a ruleset snapshot', () => {
+    expect(resolveCoverage(undefined, { targetPk: 'USER#1' })).toEqual({ covered: false });
+    expect(resolveCoverage({}, { targetPk: 'USER#1' })).toEqual({ covered: false });
+  });
+
+  it('does not cover a record that no scope matches', () => {
     expect(
-      resolveActiveMaskRuleset(
+      resolveCoverage(
         {
-          exact: {
-            targetPk: 'USER#1',
-            targetSk: 'PROFILE#1',
-            skOperator: 'EQUALS',
-            updatedAt: '2026-04-23T00:00:00.000Z',
-            ruleset: [{ path: 'email' }],
-          },
-          prefix: {
-            targetPk: 'USER#1',
+          otherPk: scope({ targetPk: 'USER#2', ruleset: [{ path: 'email' }] }),
+          otherPrefix: scope({ targetPk: 'ORG#', pkOperator: 'BEGINS_WITH', ruleset: [{ path: 'email' }] }),
+          otherSk: scope({ targetSk: 'PROFILE#2', skOperator: 'EQUALS', ruleset: [{ path: 'email' }] }),
+        },
+        { targetPk: 'USER#1', targetSk: 'PROFILE#1' },
+      ),
+    ).toEqual({ covered: false });
+  });
+
+  it('covers a record with the paths of the scope that matches it', () => {
+    expect(
+      resolveCoverage(
+        {
+          exact: scope({ targetSk: 'PROFILE#1', skOperator: 'EQUALS', ruleset: [{ path: 'email' }] }),
+          prefix: scope({
             targetSk: 'ORDER#',
             skOperator: 'BEGINS_WITH',
-            updatedAt: '2026-04-23T00:00:00.000Z',
             ruleset: [{ path: 'payments[].cardNumber' }],
-          },
+          }),
         },
         { targetPk: 'USER#1', targetSk: 'ORDER#100' },
       ),
-    ).toEqual(['payments[].cardNumber']);
+    ).toEqual({ covered: true, paths: ['payments[].cardNumber'] });
   });
 
   it('matches BEGINS_WITH on pk only', () => {
     expect(
-      resolveActiveMaskRuleset(
-        {
-          pkPrefix: {
-            targetPk: 'USER#',
-            pkOperator: 'BEGINS_WITH',
-            updatedAt: '2026-04-23T00:00:00.000Z',
-            ruleset: [{ path: 'ssn' }],
-          },
-        },
+      resolveCoverage(
+        { pkPrefix: scope({ targetPk: 'USER#', pkOperator: 'BEGINS_WITH', ruleset: [{ path: 'ssn' }] }) },
         { targetPk: 'USER#42' },
       ),
-    ).toEqual(['ssn']);
+    ).toEqual({ covered: true, paths: ['ssn'] });
   });
 
   it('matches BEGINS_WITH on both pk and sk', () => {
     expect(
-      resolveActiveMaskRuleset(
+      resolveCoverage(
         {
-          both: {
+          both: scope({
             targetPk: 'USER#',
             targetSk: 'ORDER#',
             pkOperator: 'BEGINS_WITH',
             skOperator: 'BEGINS_WITH',
-            updatedAt: '2026-04-23T00:00:00.000Z',
             ruleset: [{ path: 'payments[].cardNumber' }],
-          },
+          }),
         },
         { targetPk: 'USER#99', targetSk: 'ORDER#5' },
       ),
-    ).toEqual(['payments[].cardNumber']);
+    ).toEqual({ covered: true, paths: ['payments[].cardNumber'] });
   });
 
-  it('does not match when pk prefix does not fit', () => {
-    expect(
-      resolveActiveMaskRuleset(
-        {
-          pkPrefix: {
-            targetPk: 'USER#',
-            pkOperator: 'BEGINS_WITH',
-            updatedAt: '2026-04-23T00:00:00.000Z',
-            ruleset: [{ path: 'ssn' }],
-          },
-        },
-        { targetPk: 'ORG#42' },
-      ),
-    ).toBeNull();
+  it('covers a record whose only matching scope has no rules', () => {
+    expect(resolveCoverage({ empty: scope({ ruleset: [] }) }, { targetPk: 'USER#1' })).toEqual({
+      covered: true,
+      paths: [],
+    });
   });
 
-  it('merges and deduplicates matching paths', () => {
+  it('adds up the unique paths of all matching scopes', () => {
     expect(
-      resolveActiveMaskRuleset(
+      resolveCoverage(
         {
-          allPk: {
-            targetPk: 'USER#1',
-            updatedAt: '2026-04-23T00:00:00.000Z',
-            ruleset: [{ path: 'email' }, { path: 'name' }],
-          },
-          exact: {
-            targetPk: 'USER#1',
+          allSks: scope({ ruleset: [{ path: 'email' }, { path: 'name' }] }),
+          exact: scope({
             targetSk: 'PROFILE#1',
             skOperator: 'EQUALS',
-            updatedAt: '2026-04-23T00:00:00.000Z',
             ruleset: [{ path: 'email' }, { path: 'phone' }],
-          },
+          }),
         },
         { targetPk: 'USER#1', targetSk: 'PROFILE#1' },
       ),
-    ).toEqual(['email', 'name', 'phone']);
+    ).toEqual({ covered: true, paths: ['email', 'name', 'phone'] });
   });
 
-  it('returns null when no snapshot scope applies', () => {
+  it('keeps the rules of a scope beside a matching scope without rules', () => {
     expect(
-      resolveActiveMaskRuleset(
+      resolveCoverage(
         {
-          exact: {
-            targetPk: 'USER#2',
-            targetSk: 'PROFILE#1',
-            skOperator: 'EQUALS',
-            updatedAt: '2026-04-23T00:00:00.000Z',
-            ruleset: [{ path: 'email' }],
-          },
+          rules: scope({ ruleset: [{ path: 'email' }] }),
+          empty: scope({ targetPk: '', pkOperator: 'BEGINS_WITH', ruleset: [] }),
         },
-        { targetPk: 'USER#1', targetSk: 'PROFILE#1' },
+        { targetPk: 'USER#1' },
       ),
-    ).toBeNull();
+    ).toEqual({ covered: true, paths: ['email'] });
   });
+
+  it.each([{ targetPk: 'c56a4180' }, { targetPk: 'c56a4180', targetSk: 'PROFILE#1' }])(
+    'covers $targetPk / $targetSk with a whole-table scope',
+    (keys) => {
+      expect(
+        resolveCoverage(
+          { wholeTable: scope({ targetPk: '', pkOperator: 'BEGINS_WITH', ruleset: [{ path: 'email' }] }) },
+          keys,
+        ),
+      ).toEqual({ covered: true, paths: ['email'] });
+    },
+  );
 });
