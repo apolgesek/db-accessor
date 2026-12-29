@@ -1,10 +1,4 @@
-import {
-  AttributeValue,
-  DescribeTableCommand,
-  DynamoDBClient,
-  GetItemCommand,
-  PutItemCommand,
-} from '@aws-sdk/client-dynamodb';
+import { DynamoDBClient, GetItemCommand, PutItemCommand } from '@aws-sdk/client-dynamodb';
 import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
@@ -17,9 +11,10 @@ import { IssueTrackingAuditEvent } from '../../shared/issue-tracking-audit-event
 import { APIResponse } from '../../shared/response';
 import { withSession } from '../../shared/session-guard';
 import { resolveCoverage } from '../../shared/ruleset';
+import { describeTableKeys, hasReducedKeys, TableKeys, toRecordKey } from '../../shared/table-keys';
 import { toAppUsername } from '../../shared/username';
+import { recordToJson } from './record-json';
 import { DEFAULT_REDACTION, PathPatternRedactor } from './redactor';
-import { toJsonSafe } from './utils';
 
 interface IIssueTrackingAuditPublisher {
   publish(event: IssueTrackingAuditEvent): Promise<void>;
@@ -92,17 +87,20 @@ class LambdaHandler {
       credentials: creds,
     });
 
-    const describeTableResponse = await targetDbClient.send(new DescribeTableCommand({ TableName: item.table }));
+    const tableKeys = await describeTableKeys(targetDbClient, item.table);
 
-    if (!describeTableResponse.Table) {
+    if (!tableKeys) {
       return APIResponse.error(400, 'Invalid table');
     }
 
-    const pkName = describeTableResponse.Table.KeySchema?.find((k) => k.KeyType === 'HASH')?.AttributeName ?? '';
-    const skName = describeTableResponse.Table.KeySchema?.find((k) => k.KeyType === 'RANGE')?.AttributeName;
+    // Only a table that was created again with other keys gets here. The rulesets were matched on a text that may not be
+    // the one spelling of its key, so the record could be returned with too little redaction.
+    if (!hasReducedKeys(tableKeys, item)) {
+      return APIResponse.error(400, 'The keys of the table have changed. Create a new request.');
+    }
 
     const accessor = new RecordAccessor(targetDbClient);
-    const record = await accessor.getRecord({ ...item, pkName, skName }, maskRuleset);
+    const record = await accessor.getRecord(item, tableKeys, maskRuleset);
     const createdAt = new Date().getTime().toString();
 
     await this.ddbClient.send(
@@ -156,34 +154,21 @@ class RecordAccessor {
 
   // Undefined when the record does not exist.
   async getRecord(
-    request: EntityRequest & { pkName: string; skName?: string },
+    request: EntityRequest,
+    tableKeys: TableKeys,
     maskRuleset: string[],
   ): Promise<Record<string, unknown> | undefined> {
-    const pk = request.targetPk;
-    const sk = request.targetSk;
-    const PK_NAME = request.pkName;
-    const SK_NAME = request.skName;
-    const TABLE_NAME = request.table;
-
-    const key: Record<string, AttributeValue> = {
-      [PK_NAME]: { S: pk },
-    };
-
-    if (sk) {
-      key[SK_NAME!] = { S: sk };
-    }
-
     const resp = await this.targetDbClient.send(
       new GetItemCommand({
-        TableName: TABLE_NAME,
-        Key: key,
+        TableName: request.table,
+        Key: toRecordKey(tableKeys, request),
         ConsistentRead: false,
       }),
     );
 
     if (!resp.Item) return undefined;
 
-    const item = toJsonSafe(unmarshall(resp.Item)) as Record<string, unknown>;
+    const item = recordToJson(resp.Item);
     return new PathPatternRedactor(maskRuleset, DEFAULT_REDACTION).redact(item);
   }
 }

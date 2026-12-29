@@ -53,7 +53,7 @@ A record-access grant that an administrator ended before it expired, with a comm
 _Avoid_: Rejected grant, cancelled grant
 
 **Ruleset scope**:
-The keys a ruleset applies to: one partition key or a prefix of it, optionally narrowed by a sort key or its prefix. An empty partition key prefix covers the whole table.
+The keys a ruleset applies to: one partition key or a prefix of it, optionally narrowed by a sort key or its prefix. Only string keys have prefixes. An empty partition key prefix covers the whole table.
 _Avoid_: Ruleset filter, ruleset target
 
 **Covered record**:

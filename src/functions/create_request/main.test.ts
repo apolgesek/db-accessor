@@ -4,6 +4,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { marshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { ActiveRulesetScope } from '../../shared/ruleset';
+import { describedTable } from '../../shared/testing/described-table';
 import { createSessionEvent, sessionClaims } from '../../shared/testing/session-events';
 import { sessionItem } from '../../shared/testing/session-records';
 
@@ -30,6 +31,7 @@ describe('POST /request', () => {
     answers = {
       'GetItemCommand sessions': { Item: sessionItem() },
       'GetItemCommand configured-tables': { Item: marshall({ pkName: 'id', skName: 'type' }) },
+      'DescribeTableCommand orders': describedTable({ id: 'S' }, { type: 'S' }),
       'GetCommand rulesets': activeScope({ targetPk: 'order-', pkOperator: 'BEGINS_WITH', ruleset: [] }),
       'GetItemCommand orders': { Item: marshall({ id: 'order-1', type: 'DETAILS' }) },
       'PutItemCommand grants': {},
@@ -84,12 +86,17 @@ describe('POST /request', () => {
 
     expect(result.statusCode).toBe(403);
     expect(JSON.parse(result.body)).toMatchObject({ code: 'RULESET_REQUIRED' });
-    expect(calls).toEqual(['GetItemCommand sessions', 'GetItemCommand configured-tables', 'GetCommand rulesets']);
+    expect(calls).toEqual([
+      'GetItemCommand sessions',
+      'GetItemCommand configured-tables',
+      'DescribeTableCommand orders',
+      'GetCommand rulesets',
+    ]);
   });
 
   // The stored request has no sort key either, so the record handler comes to the same answer.
   test('ignores a sort key that the table does not have', async () => {
-    answers['GetItemCommand configured-tables'] = { Item: marshall({ pkName: 'id' }) };
+    answers['DescribeTableCommand orders'] = describedTable({ id: 'S' });
     answers['GetCommand rulesets'] = activeScope({
       targetPk: 'order-1',
       targetSk: 'DETAILS',
@@ -107,6 +114,70 @@ describe('POST /request', () => {
     expect((await createRequest()).statusCode).toBe(500);
     expect(calls).not.toContain('PutItemCommand grants');
   });
+
+  test('refuses a table that is not configured without describing it', async () => {
+    answers['GetItemCommand configured-tables'] = {};
+
+    expect((await createRequest()).statusCode).toBe(400);
+    expect(calls).toEqual(['GetItemCommand sessions', 'GetItemCommand configured-tables']);
+  });
+
+  test('refuses a request without the sort key that the table has', async () => {
+    expect((await createRequest({ targetSk: undefined })).statusCode).toBe(400);
+    expect(calls).not.toContain('GetItemCommand orders');
+  });
+
+  test('sends string keys as they were entered', async () => {
+    await createRequest();
+
+    expect(inputOf('GetItemCommand orders')).toMatchObject({ Key: { id: { S: 'order-1' }, type: { S: 'DETAILS' } } });
+  });
+
+  test('sends number and binary keys in their types and stores them as text', async () => {
+    answers['DescribeTableCommand orders'] = describedTable({ id: 'N' }, { hash: 'B' });
+    answers['GetCommand rulesets'] = activeScope({ targetPk: '', pkOperator: 'BEGINS_WITH', ruleset: [] });
+
+    expect((await createRequest({ targetPk: '1735500000000', targetSk: 'aGVsbG8=' })).statusCode).toBe(201);
+    expect(inputOf('GetItemCommand orders')).toMatchObject({
+      Key: { id: { N: '1735500000000' }, hash: { B: Buffer.from('hello') } },
+    });
+    expect(inputOf('PutItemCommand grants')).toMatchObject({
+      Item: { targetPk: { S: '1735500000000' }, targetSk: { S: 'aGVsbG8=' } },
+    });
+  });
+
+  test.each(['5', '05', '5.0'])('covers the number key 5 written as %s, and stores it as 5', async (targetPk) => {
+    answers['DescribeTableCommand orders'] = describedTable({ id: 'N' });
+    answers['GetCommand rulesets'] = activeScope({ targetPk: '5', pkOperator: 'EQUALS', ruleset: [{ path: 'email' }] });
+
+    expect((await createRequest({ targetPk, targetSk: undefined })).statusCode).toBe(201);
+    expect(inputOf('GetItemCommand orders')).toMatchObject({ Key: { id: { N: '5' } } });
+    expect(inputOf('PutItemCommand grants')).toMatchObject({ Item: { targetPk: { S: '5' } } });
+  });
+
+  test.each([
+    ['partition key', { targetPk: 'order-1', targetSk: '5' }, /^Partition key must be a number/],
+    ['sort key', { targetPk: '5', targetSk: '1e5' }, /^Sort key must be a number/],
+  ])('refuses a %s that does not fit its type before anything is matched or stored', async (_, keys, message) => {
+    answers['DescribeTableCommand orders'] = describedTable({ id: 'N' }, { createdAt: 'N' });
+
+    const result = await createRequest(keys);
+
+    expect(result.statusCode).toBe(400);
+    expect(JSON.parse(result.body)).toEqual({ code: 'INVALID_KEY', message: expect.stringMatching(message) });
+    expect(calls.at(-1)).toBe('DescribeTableCommand orders');
+  });
+
+  // What the handler sent to DynamoDB with this call.
+  function inputOf(call: string): object | undefined {
+    return jest
+      .mocked(DynamoDBClient.prototype.send)
+      .mock.calls.map(([command]) => command)
+      .find(
+        (command) =>
+          `${command.constructor.name} ${(command as { input: { TableName: string } }).input.TableName}` === call,
+      )?.input;
+  }
 });
 
 // The rulesets table's answer for a snapshot with this scope.

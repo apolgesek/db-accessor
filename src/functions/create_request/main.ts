@@ -5,6 +5,7 @@ import { getStsSession } from '../../shared/get-sts-session';
 import { APIResponse } from '../../shared/response';
 import { resolveCoverage } from '../../shared/ruleset';
 import { withSession } from '../../shared/session-guard';
+import { describeTableKeys, invalidKey, reduceKey, toRecordKey } from '../../shared/table-keys';
 import { requestSchema } from './request-schema';
 import { EntityRequest } from '../../shared/entity-request';
 import { getTimeBucket } from '../../shared/time.util';
@@ -36,41 +37,47 @@ class LambdaHandler {
       return APIResponse.error(400, 'Table is not configured');
     }
 
-    const PK_NAME = configuredTableResponse.Item.pkName?.S;
-    const SK_NAME = configuredTableResponse.Item.skName?.S;
-
-    if (!PK_NAME || (SK_NAME && !result.value.targetSk)) {
-      return APIResponse.error(400, 'Invalid request');
-    }
-
-    // Refused before the record is looked up, so that the answer does not tell whether it exists.
-    const coverage = resolveCoverage(await loadActiveRulesets(this.ddbClient, result.value), {
-      targetPk: result.value.targetPk,
-      targetSk: SK_NAME ? result.value.targetSk : undefined,
-    });
-
-    if (!coverage.covered) {
-      return rulesetRequired();
-    }
-
     const creds = await getStsSession(result.value.accountId, result.value.region);
     const targetDbClient = new DynamoDBClient({
       region: result.value.region,
       credentials: creds,
     });
 
-    const key: Record<string, AttributeValue> = {
-      [PK_NAME]: { S: result.value.targetPk },
-    };
+    const tableKeys = await describeTableKeys(targetDbClient, result.value.table);
 
-    if (SK_NAME) {
-      key[SK_NAME] = { S: result.value.targetSk };
+    if (!tableKeys) {
+      return APIResponse.error(400, 'Invalid table');
+    }
+
+    if (tableKeys.sortKey && !result.value.targetSk) {
+      return APIResponse.error(400, 'Invalid request');
+    }
+
+    const targetPk = reduceKey(tableKeys.partitionKey, result.value.targetPk);
+
+    if (!targetPk.valid) {
+      return invalidKey(targetPk);
+    }
+
+    const targetSk = tableKeys.sortKey && reduceKey(tableKeys.sortKey, result.value.targetSk);
+
+    if (targetSk && !targetSk.valid) {
+      return invalidKey(targetSk);
+    }
+
+    const recordKeys = { targetPk: targetPk.value, targetSk: targetSk?.value };
+
+    // Refused before the record is looked up, so that the answer does not tell whether it exists.
+    const coverage = resolveCoverage(await loadActiveRulesets(this.ddbClient, result.value), recordKeys);
+
+    if (!coverage.covered) {
+      return rulesetRequired();
     }
 
     const resp = await targetDbClient.send(
       new GetItemCommand({
         TableName: result.value.table,
-        Key: key,
+        Key: toRecordKey(tableKeys, recordKeys),
         ConsistentRead: false,
       }),
     );
@@ -95,7 +102,7 @@ class LambdaHandler {
       table: { S: result.value.table },
       region: { S: result.value.region },
       duration: { N: result.value.duration.toString() },
-      targetPk: { S: result.value.targetPk },
+      targetPk: { S: recordKeys.targetPk },
       approvedBy: { L: [] },
       reason: { S: result.value.reason },
       issueKey: { S: result.value.issueKey },
@@ -105,8 +112,8 @@ class LambdaHandler {
       gsiPendingSk: { S: `${dateNow}#USER#${username}#${requestId}` },
     };
 
-    if (SK_NAME) {
-      item.targetSk = { S: result.value.targetSk };
+    if (recordKeys.targetSk) {
+      item.targetSk = { S: recordKeys.targetSk };
     }
 
     const createNewRequestCommand = new PutItemCommand({

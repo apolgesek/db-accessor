@@ -79,3 +79,5 @@ A business route must not answer 401 for any other reason, because the UI takes 
 `PUT /admin/revoke-request` answers the same 409 when there is no active grant to revoke. `POST /request/{id}/cancel`, `PUT /admin/approve-request` and `PUT /admin/reject-request` answer 409 `NOT_PENDING` when the request was decided or cancelled meanwhile.
 
 `POST /request` and `GET /record/{id}` answer 403 `RULESET_REQUIRED` when no active ruleset scope covers the record. Neither looks the record up first, so the answer does not tell whether it exists. The UI tells the user to ask an administrator for a ruleset.
+
+`POST /request` and `POST /admin/create-ruleset` answer 400 `INVALID_KEY` when a key does not fit its type in the table: digits for a number, standard Base64 for binary. Rulesets also get it for a prefix of a key that is not a string. The UI shows `message`, which says what to enter.

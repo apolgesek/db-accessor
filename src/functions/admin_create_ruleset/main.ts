@@ -1,12 +1,11 @@
-import { DynamoDBClient, DescribeTableCommand, TransactionCanceledException } from '@aws-sdk/client-dynamodb';
 import {
-  DynamoDBDocumentClient,
-  GetCommand,
+  DynamoDBClient,
+  GetItemCommand,
   QueryCommand,
   QueryCommandInput,
-  TransactWriteCommand,
-  UpdateCommand,
-} from '@aws-sdk/lib-dynamodb';
+  TransactionCanceledException,
+} from '@aws-sdk/client-dynamodb';
+import { DynamoDBDocumentClient, TransactWriteCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { getStsSession } from '../../shared/get-sts-session';
 import { APIResponse } from '../../shared/response';
@@ -17,6 +16,14 @@ import {
   getRulesetScopeKey,
   getRulesetSnapshotPk,
 } from '../../shared/ruleset';
+import {
+  describeTableKeys,
+  invalidKey,
+  reduceKey,
+  reduceKeyPrefix,
+  toKeyValue,
+  toRecordKey,
+} from '../../shared/table-keys';
 import { requestSchema } from './request-schema';
 import { isAdmin } from '../../shared/auth';
 
@@ -38,38 +45,42 @@ class LambdaHandler {
     }
 
     const creds = await getStsSession(result.value.accountId, result.value.region);
-    const targetDbClient = DynamoDBDocumentClient.from(
-      new DynamoDBClient({
-        region: result.value.region,
-        credentials: creds,
-      }),
-    );
+    const targetDbClient = new DynamoDBClient({
+      region: result.value.region,
+      credentials: creds,
+    });
+    const { region, accountId, table, ruleset, pkOperator, skOperator, version } = result.value;
+    const tableKeys = await describeTableKeys(targetDbClient, table);
 
-    const describeTableResponse = await targetDbClient.send(
-      new DescribeTableCommand({ TableName: result.value.table }),
-    );
-
-    if (!describeTableResponse.Table) {
+    if (!tableKeys) {
       return APIResponse.error(400, 'Invalid table');
     }
 
-    const PK_NAME = describeTableResponse.Table.KeySchema?.find((k) => k.KeyType === 'HASH')?.AttributeName as string;
-    const SK_NAME = describeTableResponse.Table.KeySchema?.find((k) => k.KeyType === 'RANGE')?.AttributeName as string;
+    const { partitionKey, sortKey } = tableKeys;
+    const reducedPk = (pkOperator === 'BEGINS_WITH' ? reduceKeyPrefix : reduceKey)(partitionKey, result.value.targetPk);
 
-    const key: Record<string, string> = {
-      [PK_NAME]: result.value.targetPk,
-    };
-
-    if (SK_NAME) {
-      key[SK_NAME] = result.value.targetSk;
+    if (!reducedPk.valid) {
+      return invalidKey(reducedPk);
     }
 
-    if (result.value.pkOperator !== 'BEGINS_WITH') {
-      if (SK_NAME && result.value.skOperator === 'EQUALS') {
+    const reducedSk =
+      sortKey && result.value.targetSk
+        ? (skOperator === 'BEGINS_WITH' ? reduceKeyPrefix : reduceKey)(sortKey, result.value.targetSk)
+        : undefined;
+
+    if (reducedSk && !reducedSk.valid) {
+      return invalidKey(reducedSk);
+    }
+
+    const targetPk = reducedPk.value;
+    const targetSk = reducedSk ? reducedSk.value : result.value.targetSk;
+
+    if (pkOperator !== 'BEGINS_WITH') {
+      if (sortKey && skOperator === 'EQUALS') {
         const resp = await targetDbClient.send(
-          new GetCommand({
-            TableName: result.value.table,
-            Key: key,
+          new GetItemCommand({
+            TableName: table,
+            Key: toRecordKey(tableKeys, { targetPk, targetSk }),
             ConsistentRead: false,
           }),
         );
@@ -79,28 +90,20 @@ class LambdaHandler {
         }
       } else {
         const params: QueryCommandInput = {
-          TableName: result.value.table,
-          ExpressionAttributeNames: { '#pk': PK_NAME },
-          ExpressionAttributeValues: {
-            ':pk': result.value.targetPk,
-          },
+          TableName: table,
+          KeyConditionExpression: '#pk = :pk',
+          ExpressionAttributeNames: { '#pk': partitionKey.name },
+          ExpressionAttributeValues: { ':pk': toKeyValue(partitionKey, targetPk) },
           ConsistentRead: false,
         };
 
-        if (
-          SK_NAME &&
-          result.value.targetSk != null &&
-          params.ExpressionAttributeNames &&
-          params.ExpressionAttributeValues
-        ) {
-          params.ExpressionAttributeNames['#sk'] = SK_NAME;
-          params.ExpressionAttributeValues[':sk'] = result.value.targetSk;
-          params.KeyConditionExpression =
-            result.value.skOperator === 'BEGINS_WITH'
-              ? '#pk = :pk AND begins_with(#sk, :sk)'
-              : `#pk = :pk AND #sk ${result.value.skOperator} :sk`;
-        } else {
-          params.KeyConditionExpression = '#pk = :pk';
+        if (sortKey && targetSk) {
+          params.KeyConditionExpression = '#pk = :pk AND begins_with(#sk, :sk)';
+          params.ExpressionAttributeNames = { ...params.ExpressionAttributeNames, '#sk': sortKey.name };
+          params.ExpressionAttributeValues = {
+            ...params.ExpressionAttributeValues,
+            ':sk': toKeyValue(sortKey, targetSk),
+          };
         }
 
         const resp = await targetDbClient.send(new QueryCommand(params));
@@ -110,8 +113,6 @@ class LambdaHandler {
         }
       }
     }
-
-    const { region, accountId, table, targetPk, targetSk, ruleset, pkOperator, skOperator, version } = result.value;
 
     const docClient = DynamoDBDocumentClient.from(this.ddbClient);
     const dateNow = Date.now();

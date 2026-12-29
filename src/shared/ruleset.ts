@@ -102,7 +102,7 @@ export function getRulesetPaths(ruleset: RulesetRule[] | undefined): string[] {
   return ruleset?.map((rule) => rule.path) ?? [];
 }
 
-type RecordKeys = { targetPk: string; targetSk?: string };
+export type RecordKeys = { targetPk: string; targetSk?: string };
 
 function matchesScope(scope: ActiveRulesetScope, keys: RecordKeys): boolean {
   if (scope.pkOperator === 'BEGINS_WITH') {

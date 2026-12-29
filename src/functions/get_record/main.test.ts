@@ -4,6 +4,7 @@ import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
 import { marshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { ActiveRulesetScope } from '../../shared/ruleset';
+import { describedTable } from '../../shared/testing/described-table';
 import { createSessionEvent, sessionClaims } from '../../shared/testing/session-events';
 import { sessionItem } from '../../shared/testing/session-records';
 
@@ -33,7 +34,7 @@ describe('GET /record/{id} behind the session guard', () => {
       'GetItemCommand sessions': { Item: sessionItem() },
       'GetItemCommand grants': { Item: grantApprovedAgo(HOUR_MS / 2) },
       'GetCommand rulesets': activeScopes({ targetPk: 'order-1', ruleset: [] }),
-      'DescribeTableCommand orders': { Table: { KeySchema: [{ AttributeName: 'id', KeyType: 'HASH' }] } },
+      'DescribeTableCommand orders': describedTable({ id: 'S' }),
       'GetItemCommand orders': { Item: marshall({ id: 'order-1', total: 12 }) },
       'PutItemCommand audit': {},
     };
@@ -133,6 +134,44 @@ describe('GET /record/{id} behind the session guard', () => {
 
     const inputs = jest.mocked(DynamoDBClient.prototype.send).mock.calls.map(([command]) => command.input);
     expect(inputs).toContainEqual(expect.objectContaining({ TableName: 'grants', ConsistentRead: true }));
+  });
+
+  test('opens a record by number and binary keys and shows its large numbers and binary values', async () => {
+    answers['DescribeTableCommand orders'] = describedTable({ id: 'N' }, { hash: 'B' });
+    answers['GetItemCommand grants'] = {
+      Item: grantApprovedAgo(HOUR_MS / 2, { targetPk: '9007199254740993', targetSk: 'aGVsbG8=' }),
+    };
+    answers['GetCommand rulesets'] = activeScopes({ targetPk: '9007199254740993', ruleset: [{ path: 'email' }] });
+    answers['GetItemCommand orders'] = {
+      Item: { id: { N: '9007199254740993' }, hash: { B: new TextEncoder().encode('hello') }, email: { S: 'a@b.c' } },
+    };
+
+    const result = await openRecord();
+
+    expect(result.statusCode).toBe(200);
+    expect(JSON.parse(result.body)).toMatchObject({
+      item: { id: '9007199254740993', hash: 'aGVsbG8=', email: '<redacted>' },
+    });
+    const inputs = jest.mocked(DynamoDBClient.prototype.send).mock.calls.map(([command]) => command.input);
+    expect(inputs).toContainEqual(
+      expect.objectContaining({
+        TableName: 'orders',
+        Key: { id: { N: '9007199254740993' }, hash: { B: Buffer.from('hello') } },
+      }),
+    );
+  });
+
+  test.each([
+    ['of another type', { targetPk: 'order-1' }],
+    ['in another spelling', { targetPk: '05' }],
+    ['with a sort key that the table does not have', { targetPk: '5', targetSk: 'DETAILS' }],
+  ])('refuses a grant whose stored key is %s, reading and auditing nothing', async (_, keys) => {
+    answers['DescribeTableCommand orders'] = describedTable({ id: 'N' });
+    answers['GetItemCommand grants'] = { Item: grantApprovedAgo(HOUR_MS / 2, keys) };
+    answers['GetCommand rulesets'] = activeScopes({ targetPk: '', pkOperator: 'BEGINS_WITH', ruleset: [] });
+
+    expect((await openRecord()).statusCode).toBe(400);
+    expect(calls.at(-1)).toBe('DescribeTableCommand orders');
   });
 
   test('refuses an expired record-access grant although the session is active', async () => {
