@@ -173,7 +173,9 @@ export function createApplicationLambdaFunctions(
       ...sharedEnvironment,
     },
   });
-  tables.auditTable.grantWriteData(getRecordFn);
+  // Audit entries are permanent: no Lambda may update or delete them, and the condition of the audit writer keeps a put
+  // from replacing one.
+  tables.auditTable.grant(getRecordFn, 'dynamodb:PutItem');
   tables.grantTable.grantReadData(getRecordFn);
   messaging.issueTrackingAuditQueue.grantSendMessages(getRecordFn);
   tables.rulesetTable.grantReadData(getRecordFn);

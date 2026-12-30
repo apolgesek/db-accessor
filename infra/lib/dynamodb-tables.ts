@@ -28,6 +28,11 @@ export function createDynamoDbTables(scope: Construct, options: CreateDynamoDbTa
     billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
     removalPolicy,
   });
+  auditTable.addGlobalSecondaryIndex({
+    indexName: 'gsiAccountRegionTable',
+    partitionKey: { name: 'gsiAccountRegionTablePk', type: dynamodb.AttributeType.STRING },
+    sortKey: { name: 'gsiAccountRegionTableSk', type: dynamodb.AttributeType.STRING },
+  });
 
   const grantTable = new dynamodb.Table(scope, `${projectName}-grants`, {
     tableName: `${projectName}-grants`,

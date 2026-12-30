@@ -1,12 +1,13 @@
 import { beforeAll, describe, expect, test } from '@jest/globals';
 import * as cdk from 'aws-cdk-lib';
-import { Template } from 'aws-cdk-lib/assertions';
+import { Match, Template } from 'aws-cdk-lib/assertions';
 import { DbAccessorStack } from '../lib/stack';
 
 describe('access to tables', () => {
   let template: Template;
   let tableLogicalId: string;
   let grantsLogicalId: string;
+  let auditLogicalId: string;
 
   beforeAll(() => {
     template = Template.fromStack(
@@ -23,6 +24,9 @@ describe('access to tables', () => {
     );
     [grantsLogicalId] = Object.keys(
       template.findResources('AWS::DynamoDB::Table', { Properties: { TableName: 'db-accessor-dev-grants' } }),
+    );
+    [auditLogicalId] = Object.keys(
+      template.findResources('AWS::DynamoDB::Table', { Properties: { TableName: 'db-accessor-dev-audit-logs' } }),
     );
   });
 
@@ -64,5 +68,25 @@ describe('access to tables', () => {
     ['admin-revoke-request', ['dynamodb:GetItem', 'dynamodb:UpdateItem']],
   ])('lets %s change grants, but not create or delete them', (functionName, allowed) => {
     expect(tableAccess(functionName, grantsLogicalId).actions.sort()).toEqual(allowed);
+  });
+
+  test('lets get-record add audit entries, but not read, update, or delete them', () => {
+    expect(tableAccess('get-record', auditLogicalId).actions).toEqual(['dynamodb:PutItem']);
+  });
+
+  test('indexes audit entries by account, region, and table', () => {
+    template.hasResourceProperties('AWS::DynamoDB::Table', {
+      TableName: 'db-accessor-dev-audit-logs',
+      GlobalSecondaryIndexes: Match.arrayWith([
+        Match.objectLike({
+          IndexName: 'gsiAccountRegionTable',
+          KeySchema: [
+            { AttributeName: 'gsiAccountRegionTablePk', KeyType: 'HASH' },
+            { AttributeName: 'gsiAccountRegionTableSk', KeyType: 'RANGE' },
+          ],
+          Projection: { ProjectionType: 'ALL' },
+        }),
+      ]),
+    });
   });
 });
