@@ -6,6 +6,7 @@ import { Construct } from 'constructs';
 
 export interface MessagingResources {
   issueTrackingAuditQueue: sqs.Queue;
+  issueTrackingAuditDlq: sqs.Queue;
   requestStatusTopic: sns.Topic;
   requestStatusEmailQueue: sqs.Queue;
   requestStatusNotificationQueue: sqs.Queue;
@@ -91,6 +92,7 @@ export function createMessagingResources(scope: Construct, projectName: string):
 
   return {
     issueTrackingAuditQueue,
+    issueTrackingAuditDlq,
     requestStatusTopic,
     requestStatusEmailQueue,
     requestStatusNotificationQueue,
