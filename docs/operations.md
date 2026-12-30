@@ -33,6 +33,19 @@ Rolling the backend back below this version returns uncovered records unredacted
 2. Release the backend, then the UI.
 3. Remove such a scope when its prefix is for a key that is not a string, or its sort key is not a reduced key, such as `5.0`. Add it again with the exact key. Until then it may not match, and its paths are not redacted in records that another scope covers.
 
+## Releasing the audit log
+
+CloudFormation adds at most one index to an existing table per update, so an environment that already has the audit logs table needs two backend releases:
+
+1. The audit writer, which stores the keys of both indexes, and the index `gsiAccountRegionTable`.
+2. The index `gsiAll`, and the audit reader with its route. Release it only when `gsiAccountRegionTable` of the table `<project>-<stage>-audit-logs` is `ACTIVE`.
+
+A new environment can start with either step, because CloudFormation creates a table with all its indexes at once.
+
+Entries from before step 1 hold no index keys, so neither index finds them. `gsiAll` also finds the entries written between the two releases.
+
+Rolling the backend back below step 1 removes the index, and records read meanwhile leave entries that no index finds. Fix forward instead.
+
 ## Alarms
 
 The alarms notify nobody, by choice. They show their state in CloudWatch (`eu-central-1`), so look there when something seems wrong.

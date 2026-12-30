@@ -1,4 +1,4 @@
-import { DynamoDBClient, GetItemCommand, PutItemCommand } from '@aws-sdk/client-dynamodb';
+import { DynamoDBClient, GetItemCommand } from '@aws-sdk/client-dynamodb';
 import { SendMessageCommand, SQSClient } from '@aws-sdk/client-sqs';
 import { unmarshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
@@ -8,11 +8,13 @@ import { EntityRequest } from '../../shared/entity-request';
 import { getStsSession } from '../../shared/get-sts-session';
 import { grantPolicy } from '../../shared/grant-policy';
 import { IssueTrackingAuditEvent } from '../../shared/issue-tracking-audit-event';
+import { getRequestIdFromSk } from '../../shared/request-status-event';
 import { APIResponse } from '../../shared/response';
 import { withSession } from '../../shared/session-guard';
 import { resolveCoverage } from '../../shared/ruleset';
 import { describeTableKeys, hasReducedKeys, TableKeys, toRecordKey } from '../../shared/table-keys';
 import { toAppUsername } from '../../shared/username';
+import { AuditWriter, DynamoDbAuditWriter } from './audit-writer';
 import { recordToJson } from './record-json';
 import { DEFAULT_REDACTION, PathPatternRedactor } from './redactor';
 
@@ -44,6 +46,7 @@ export class SqsIssueTrackingAuditPublisher implements IIssueTrackingAuditPublis
 class LambdaHandler {
   constructor(
     private readonly ddbClient: DynamoDBClient,
+    private readonly auditWriter: AuditWriter,
     private readonly issueTrackingAuditPublisher: IIssueTrackingAuditPublisher,
   ) {}
 
@@ -80,6 +83,7 @@ class LambdaHandler {
 
     const unredactPaths = item.unredactRequests?.flatMap((r) => r.paths) ?? [];
     const maskRuleset = coverage.paths.filter((path) => !unredactPaths.includes(path));
+    const unredactedPaths = coverage.paths.filter((path) => unredactPaths.includes(path));
 
     const creds = await getStsSession(item.accountId, item.region);
     const targetDbClient = new DynamoDBClient({
@@ -103,25 +107,28 @@ class LambdaHandler {
     const record = await accessor.getRecord(item, tableKeys, maskRuleset);
     const openedAt = new Date();
 
-    await this.ddbClient.send(
-      new PutItemCommand({
-        TableName: process.env.AUDIT_LOGS_TABLE_NAME,
-        Item: {
-          userId: { S: item.userId },
-          createdAt: { N: openedAt.getTime().toString() },
-          table: { S: item.table },
-          targetPk: { S: item.targetPk },
-          targetSk: { S: item.targetSk || 'N/A' },
-        },
-      }),
-    );
-    await this.publishIssueTrackingAuditEvent(item, openedAt);
+    const requestId = getRequestIdFromSk(item.sk);
+
+    // The record must not be returned unless this succeeds.
+    await this.auditWriter.write({
+      userId: item.userId,
+      createdAt: openedAt.getTime(),
+      accountId: item.accountId,
+      region: item.region,
+      table: item.table,
+      targetPk: item.targetPk,
+      targetSk: item.targetSk,
+      requestId,
+      issueKey: item.issueKey,
+      recordFound: record !== undefined,
+      unredactedPaths,
+    });
+    await this.publishIssueTrackingAuditEvent(item, requestId, openedAt);
 
     return APIResponse.success(200, { item: record, maskRuleset, request: item });
   }
 
-  private async publishIssueTrackingAuditEvent(item: EntityRequest, openedAt: Date): Promise<void> {
-    const requestId = item.sk.split('#').at(-1) ?? '';
+  private async publishIssueTrackingAuditEvent(item: EntityRequest, requestId: string, openedAt: Date): Promise<void> {
     const issueKey = item.issueKey;
 
     try {
@@ -173,8 +180,10 @@ class RecordAccessor {
   }
 }
 
+const ddbClient = new DynamoDBClient({ region: process.env.AWS_REGION });
 const handlerInstance = new LambdaHandler(
-  new DynamoDBClient({ region: process.env.AWS_REGION }),
+  ddbClient,
+  new DynamoDbAuditWriter(ddbClient, process.env.AUDIT_LOGS_TABLE_NAME ?? ''),
   new SqsIssueTrackingAuditPublisher(
     new SQSClient({ region: process.env.AWS_REGION }),
     process.env.ISSUE_TRACKING_AUDIT_QUEUE_URL,

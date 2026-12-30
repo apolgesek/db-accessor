@@ -67,3 +67,11 @@ _Avoid_: Configured record, protected record
 **Unredact request**:
 A requester's request to see named redacted paths of a record, within an active record-access grant. It never extends the grant.
 _Avoid_: Unmask request
+
+**Audit entry**:
+The permanent note that a user read a record under a record-access grant, without field values. Every read leaves one, also when the record does not exist.
+_Avoid_: Access log line, audit event
+
+**Audit log**:
+All audit entries, readable by administrators.
+_Avoid_: Access history, activity log

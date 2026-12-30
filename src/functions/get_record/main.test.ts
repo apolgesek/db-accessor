@@ -2,7 +2,7 @@ import { DynamoDBClient, PutItemCommandInput } from '@aws-sdk/client-dynamodb';
 import { SQSClient } from '@aws-sdk/client-sqs';
 import { STSClient } from '@aws-sdk/client-sts';
 import { DynamoDBDocumentClient } from '@aws-sdk/lib-dynamodb';
-import { marshall } from '@aws-sdk/util-dynamodb';
+import { marshall, unmarshall } from '@aws-sdk/util-dynamodb';
 import { APIGatewayProxyEvent, APIGatewayProxyResult } from 'aws-lambda';
 import { ActiveRulesetScope } from '../../shared/ruleset';
 import { describedTable } from '../../shared/testing/described-table';
@@ -69,6 +69,13 @@ describe('GET /record/{id} behind the session guard', () => {
       pathParameters: { id: Buffer.from('REQUEST#1#request-1').toString('base64url') },
     });
 
+  const auditEntries = () =>
+    jest
+      .mocked(DynamoDBClient.prototype.send)
+      .mock.calls.map(([command]) => command.input as PutItemCommandInput)
+      .filter((input) => input.TableName === 'audit')
+      .map((input) => unmarshall(input.Item!));
+
   test('returns a covered record while both the session and the record-access grant are active', async () => {
     const result = await openRecord();
 
@@ -81,14 +88,64 @@ describe('GET /record/{id} behind the session guard', () => {
   test('sends an audit event that the worker turns into a comment with the time of the audit log entry', async () => {
     await openRecord();
 
-    const inputs = jest
-      .mocked(DynamoDBClient.prototype.send)
-      .mock.calls.map(([command]) => command.input as PutItemCommandInput);
-    const auditLog = inputs.find((input) => input.TableName === 'audit');
-    const openedAt = new Date(Number(auditLog?.Item?.createdAt.N)).toISOString();
+    const openedAt = new Date(auditEntries()[0].createdAt).toISOString();
 
     expect(sentMessages).toHaveLength(1);
     expect(JSON.stringify(buildCommentDocument(JSON.parse(sentMessages[0])))).toContain(`Occurred at: ${openedAt}`);
+  });
+
+  test('stores an audit entry with the paths that were lifted, but without field values', async () => {
+    answers['GetCommand rulesets'] = activeScopes({
+      targetPk: 'order-1',
+      ruleset: [{ path: 'email' }, { path: 'phone' }],
+    });
+    answers['GetItemCommand grants'] = {
+      Item: grantApprovedAgo(HOUR_MS / 2, { unredactRequests: [{ paths: ['email'] }, { paths: ['total'] }] }),
+    };
+    answers['GetItemCommand orders'] = {
+      Item: marshall({ id: 'order-1', email: 'a@b.c', phone: '555-0100', total: 12 }),
+    };
+
+    expect((await openRecord()).statusCode).toBe(200);
+
+    expect(auditEntries()).toEqual([
+      {
+        userId: 'user-1',
+        createdAt: expect.any(Number),
+        accountId: '111111111111',
+        region: 'eu-central-1',
+        table: 'orders',
+        targetPk: 'order-1',
+        requestId: 'request-1',
+        issueKey: 'ISSUE-1',
+        recordFound: true,
+        unredactedPaths: ['email'],
+        gsiAllPk: expect.stringMatching(/^AUDITBUCKET#\d{4}-\d{2}$/),
+        gsiAllSk: expect.stringMatching(/^\d{13}#user-1#request-1$/),
+        gsiAccountRegionTablePk: 'AUDIT#111111111111#eu-central-1#orders',
+        gsiAccountRegionTableSk: expect.stringMatching(/^\d{13}#user-1#request-1$/),
+      },
+    ]);
+  });
+
+  test('stores an audit entry for a read that finds no record', async () => {
+    answers['GetItemCommand orders'] = {};
+
+    expect((await openRecord()).statusCode).toBe(200);
+
+    expect(auditEntries()).toEqual([expect.objectContaining({ targetPk: 'order-1', recordFound: false })]);
+  });
+
+  test('returns no record when its audit entry cannot be stored', async () => {
+    jest.spyOn(console, 'error').mockImplementation();
+    answers['PutItemCommand audit'] = new Error('audit table unavailable');
+
+    const result = await openRecord();
+
+    expect(result.statusCode).toBe(500);
+    expect(JSON.parse(result.body)).toEqual({ message: 'Internal server error' });
+    expect(calls).toContain('GetItemCommand orders');
+    expect(sentMessages).toEqual([]);
   });
 
   test('redacts the paths of every matching scope, whether or not another scope has rules', async () => {
