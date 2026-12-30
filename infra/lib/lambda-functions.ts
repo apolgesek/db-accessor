@@ -48,6 +48,7 @@ export interface ApplicationLambdaFunctions {
   adminApproveRequestFn: lambda.IFunction;
   adminRejectRequestFn: lambda.IFunction;
   adminRevokeRequestFn: lambda.IFunction;
+  adminGetAuditLogFn: lambda.IFunction;
   adminCreateRulesetFn: lambda.IFunction;
   adminGetRulesetFn: lambda.IFunction;
   adminDeleteRulesetFn: lambda.IFunction;
@@ -434,6 +435,18 @@ export function createApplicationLambdaFunctions(
   tables.grantTable.grant(adminRevokeRequestFn, 'dynamodb:GetItem', 'dynamodb:UpdateItem');
   messaging.requestStatusTopic.grantPublish(adminRevokeRequestFn);
 
+  const adminGetAuditLogFn = createConfiguredLambda(scope, options, {
+    fnName: 'admin-get-audit-log',
+    // One call can read up to 10 MB of entries, within the 29 seconds that API Gateway waits.
+    timeout: cdk.Duration.seconds(25),
+    memorySize: 512,
+    environment: {
+      AUDIT_LOGS_TABLE_NAME: tables.auditTable.tableName,
+      ...sharedEnvironment,
+    },
+  });
+  tables.auditTable.grant(adminGetAuditLogFn, 'dynamodb:Query');
+
   const adminCreateRulesetFn = createConfiguredLambda(scope, options, {
     fnName: 'admin-create-ruleset',
     environment: {
@@ -548,6 +561,7 @@ export function createApplicationLambdaFunctions(
     adminApproveRequestFn,
     adminRejectRequestFn,
     adminRevokeRequestFn,
+    adminGetAuditLogFn,
     adminCreateRulesetFn,
     adminGetRulesetFn,
     adminDeleteRulesetFn,

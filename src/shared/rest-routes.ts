@@ -23,6 +23,7 @@ export const REST_ROUTES = [
   { method: 'PUT', path: '/admin/approve-request', functionName: 'admin-approve-request', policy: 'session' },
   { method: 'PUT', path: '/admin/reject-request', functionName: 'admin-reject-request', policy: 'session' },
   { method: 'PUT', path: '/admin/revoke-request', functionName: 'admin-revoke-request', policy: 'session' },
+  { method: 'GET', path: '/admin/audit-log', functionName: 'admin-get-audit-log', policy: 'session' },
   { method: 'GET', path: '/accounts', functionName: 'get-accounts', policy: 'session' },
   { method: 'GET', path: '/tables', functionName: 'get-tables', policy: 'session' },
   { method: 'GET', path: '/configured-tables', functionName: 'get-configured-tables', policy: 'session' },

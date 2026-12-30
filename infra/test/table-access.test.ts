@@ -74,15 +74,33 @@ describe('access to tables', () => {
     expect(tableAccess('get-record', auditLogicalId).actions).toEqual(['dynamodb:PutItem']);
   });
 
-  test('indexes audit entries by account, region, and table', () => {
+  test('lets admin-get-audit-log query audit entries and their indexes, but not change them', () => {
+    expect(tableAccess('admin-get-audit-log', auditLogicalId).actions).toEqual(['dynamodb:Query']);
+    template.hasResourceProperties('AWS::IAM::Policy', {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          {
+            Effect: 'Allow',
+            Action: 'dynamodb:Query',
+            Resource: [
+              { 'Fn::GetAtt': [auditLogicalId, 'Arn'] },
+              { 'Fn::Join': ['', [{ 'Fn::GetAtt': [auditLogicalId, 'Arn'] }, '/index/*']] },
+            ],
+          },
+        ]),
+      },
+    });
+  });
+
+  test.each(['gsiAll', 'gsiAccountRegionTable'])('indexes complete audit entries by %s', (indexName) => {
     template.hasResourceProperties('AWS::DynamoDB::Table', {
       TableName: 'db-accessor-dev-audit-logs',
       GlobalSecondaryIndexes: Match.arrayWith([
         Match.objectLike({
-          IndexName: 'gsiAccountRegionTable',
+          IndexName: indexName,
           KeySchema: [
-            { AttributeName: 'gsiAccountRegionTablePk', KeyType: 'HASH' },
-            { AttributeName: 'gsiAccountRegionTableSk', KeyType: 'RANGE' },
+            { AttributeName: `${indexName}Pk`, KeyType: 'HASH' },
+            { AttributeName: `${indexName}Sk`, KeyType: 'RANGE' },
           ],
           Projection: { ProjectionType: 'ALL' },
         }),

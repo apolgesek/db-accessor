@@ -30,6 +30,7 @@ export const REST_LAMBDA_KEYS = {
   'admin-approve-request': 'adminApproveRequestFn',
   'admin-reject-request': 'adminRejectRequestFn',
   'admin-revoke-request': 'adminRevokeRequestFn',
+  'admin-get-audit-log': 'adminGetAuditLogFn',
   'get-accounts': 'getAccountsFn',
   'get-tables': 'getTablesFn',
   'get-configured-tables': 'getConfiguredTablesFn',
