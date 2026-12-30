@@ -29,6 +29,11 @@ export function createDynamoDbTables(scope: Construct, options: CreateDynamoDbTa
     removalPolicy,
   });
   auditTable.addGlobalSecondaryIndex({
+    indexName: 'gsiAll',
+    partitionKey: { name: 'gsiAllPk', type: dynamodb.AttributeType.STRING },
+    sortKey: { name: 'gsiAllSk', type: dynamodb.AttributeType.STRING },
+  });
+  auditTable.addGlobalSecondaryIndex({
     indexName: 'gsiAccountRegionTable',
     partitionKey: { name: 'gsiAccountRegionTablePk', type: dynamodb.AttributeType.STRING },
     sortKey: { name: 'gsiAccountRegionTableSk', type: dynamodb.AttributeType.STRING },
