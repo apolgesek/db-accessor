@@ -160,24 +160,27 @@ describe('session enforcement infrastructure', () => {
     });
   });
 
-  test('alarms while the notification DLQ holds any message', () => {
-    const [dlqLogicalId] = Object.keys(
-      template.findResources('AWS::SQS::Queue', {
-        Properties: { QueueName: 'db-accessor-dev-request-status-notification-dlq' },
-      }),
-    );
+  test.each(['request-status-notification', 'issue-tracking-audit'])(
+    'alarms while the %s DLQ holds any message',
+    (queue) => {
+      const [dlqLogicalId] = Object.keys(
+        template.findResources('AWS::SQS::Queue', {
+          Properties: { QueueName: `db-accessor-dev-${queue}-dlq` },
+        }),
+      );
 
-    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'db-accessor-dev-request-status-notification-dlq-visible',
-      Namespace: 'AWS/SQS',
-      MetricName: 'ApproximateNumberOfMessagesVisible',
-      Dimensions: [{ Name: 'QueueName', Value: { 'Fn::GetAtt': [dlqLogicalId, 'QueueName'] } }],
-      Statistic: 'Maximum',
-      Threshold: 1,
-      EvaluationPeriods: 1,
-      ComparisonOperator: 'GreaterThanOrEqualToThreshold',
-    });
-  });
+      template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+        AlarmName: `db-accessor-dev-${queue}-dlq-visible`,
+        Namespace: 'AWS/SQS',
+        MetricName: 'ApproximateNumberOfMessagesVisible',
+        Dimensions: [{ Name: 'QueueName', Value: { 'Fn::GetAtt': [dlqLogicalId, 'QueueName'] } }],
+        Statistic: 'Maximum',
+        Threshold: 1,
+        EvaluationPeriods: 1,
+        ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+      });
+    },
+  );
 });
 
 describe('Cognito web client', () => {

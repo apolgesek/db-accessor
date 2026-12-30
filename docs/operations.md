@@ -41,6 +41,7 @@ The alarms notify nobody, by choice. They show their state in CloudWatch (`eu-ce
 | --- | --- | --- |
 | `operational-failures` | A Lambda handled a failure that does not count as a Lambda error. The log line before the metric names the `operation`. | `notify`: a notification failed and SQS retries it; its log names the cause, which can also be the sessions table. Any other: the sessions table could not be used, and the request was answered with 503. See below. |
 | `request-status-notification-dlq-visible` | A status notification failed three times. | Fix the cause in the logs of `request-status-notification-worker`, then redrive the DLQ to its source queue. Messages are kept for 14 days. |
+| `issue-tracking-audit-dlq-visible` | The comment about an opened record could not be added to its Jira issue in three attempts. The record was opened, and the audit logs table has the entry. | Find the cause in the logs of `issue-tracking-audit-worker`: usually an issue that does not exist, a deactivated Jira site, or credentials that Jira refuses. Fix it, then redrive the DLQ to its source queue. Messages for an issue that does not exist fail again, so delete them or let them expire after 14 days. |
 | `pii-scan-dlq-visible` | A PII scan task failed three times. | Fix the cause in the logs of `pii-scan-worker`, then redrive the DLQ. |
 | `pii-scan-worker-errors` | A run of the PII scan worker failed. | Check its logs. SQS retries the task. |
 

@@ -8,6 +8,7 @@ import { OPERATIONAL_FAILURE_METRIC } from '../../src/shared/operational-metrics
 export interface OperationalAlarmsOptions {
   projectName: string;
   notificationDlq: sqs.IQueue;
+  issueTrackingAuditDlq: sqs.IQueue;
   piiScanDlq: sqs.IQueue;
   piiScanWorkerFn: lambda.IFunction;
 }
@@ -16,7 +17,8 @@ export interface OperationalAlarmsOptions {
 // about each is in `docs/operations.md`.
 export function createOperationalAlarms(scope: Construct, options: OperationalAlarmsOptions): void {
   createOperationalFailureAlarm(scope, options.projectName);
-  createNotificationDlqAlarm(scope, options.projectName, options.notificationDlq);
+  createDlqAlarm(scope, `${options.projectName}-request-status-notification-dlq`, options.notificationDlq);
+  createDlqAlarm(scope, `${options.projectName}-issue-tracking-audit-dlq`, options.issueTrackingAuditDlq);
   createPiiScanAlarms(scope, options);
 }
 
@@ -37,10 +39,10 @@ function createOperationalFailureAlarm(scope: Construct, projectName: string): v
   });
 }
 
-// Alarms while status notifications that ran out of retries wait in the DLQ.
-function createNotificationDlqAlarm(scope: Construct, projectName: string, dlq: sqs.IQueue): void {
-  new cloudwatch.Alarm(scope, `${projectName}-request-status-notification-dlq-alarm`, {
-    alarmName: `${projectName}-request-status-notification-dlq-visible`,
+// Alarms while messages that ran out of retries wait in the DLQ.
+function createDlqAlarm(scope: Construct, dlqName: string, dlq: sqs.IQueue): void {
+  new cloudwatch.Alarm(scope, `${dlqName}-alarm`, {
+    alarmName: `${dlqName}-visible`,
     metric: dlq.metricApproximateNumberOfMessagesVisible(),
     threshold: 1,
     evaluationPeriods: 1,

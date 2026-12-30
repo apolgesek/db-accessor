@@ -80,6 +80,7 @@ export class DbAccessorStack extends cdk.Stack {
     createOperationalAlarms(this, {
       projectName,
       notificationDlq: messaging.requestStatusNotificationDlq,
+      issueTrackingAuditDlq: messaging.issueTrackingAuditDlq,
       piiScanDlq: messaging.piiScanDlq,
       piiScanWorkerFn: applicationLambdas.piiScanWorkerFn,
     });
